@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
-import { posix } from "node:path";
+import { posix, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const DISPLAY_ONLY = new Set(["displayName", "description", "categories", "keywords"]);
 const METADATA_FILES = new Set(["README.md", "CHANGELOG.md"]);
@@ -81,6 +82,17 @@ function readGitJson(ref, filePath, cwd) {
   }
 }
 
+function registryGovernanceChanged(baseEntry, headEntry) {
+  if (!baseEntry || !headEntry) return false;
+  return (
+    baseEntry.owner !== headEntry.owner ||
+    baseEntry.official !== headEntry.official ||
+    baseEntry.status !== headEntry.status ||
+    stableJson((baseEntry.maintainers ?? []).toSorted()) !==
+      stableJson((headEntry.maintainers ?? []).toSorted())
+  );
+}
+
 export function computeChangedPlan({ baseRef, cwd = process.cwd() } = {}) {
   const registry = JSON.parse(readFileSync(cwd + "/registry/extensions.json", "utf8"));
   const baseRegistry = readGitJson(baseRef, "registry/extensions.json", cwd);
@@ -113,15 +125,20 @@ export function computeChangedPlan({ baseRef, cwd = process.cwd() } = {}) {
     .toSorted();
 
   const matrix = [];
+  const seen = new Set();
   for (const id of onDisk) {
-    const extChanges = changes.filter((file) => file.startsWith(`extensions/${id}/`));
     const baseEntry = own(baseRegistry?.extensions, id);
     const headEntry = own(registry.extensions, id);
+    // Never schedule delisted extensions for runtime build/publish.
+    if (headEntry?.status === "delisted") continue;
+
+    const extChanges = changes.filter((file) => file.startsWith(`extensions/${id}/`));
     const baseRunner = baseEntry?.runner ?? "ubuntu-latest";
     const headRunner = headEntry?.runner ?? "ubuntu-latest";
     const runnerChanged = Boolean(baseEntry && baseRunner !== headRunner);
+    const governanceChanged = registryGovernanceChanged(baseEntry, headEntry);
 
-    if (!sharedTooling && extChanges.length === 0 && !runnerChanged) continue;
+    if (!sharedTooling && extChanges.length === 0 && !runnerChanged && !governanceChanged) continue;
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error(`Invalid extension folder ${id}`);
     const pkgPath = `extensions/${id}/package.json`;
     const afterPkg = JSON.parse(readFileSync(cwd + "/" + pkgPath, "utf8"));
@@ -135,11 +152,25 @@ export function computeChangedPlan({ baseRef, cwd = process.cwd() } = {}) {
       scope = "new";
     } else if (sharedTooling || runnerChanged) {
       scope = "runtime";
+    } else if (extChanges.length === 0 && governanceChanged) {
+      scope = "metadata";
     } else {
       scope = classifyChanges(extChanges, beforePkg, afterPkg);
     }
     const runner = scope === "metadata" ? "ubuntu-latest" : headRunner;
     matrix.push({ id, scope, runner });
+    seen.add(id);
+  }
+
+  // Detect extensions transitioned to `delisted` (whose directory was removed from extensions/)
+  // so Cloud D1 updates their status to `delisted`.
+  for (const [id, headEntry] of Object.entries(registry.extensions ?? {})) {
+    if (seen.has(id)) continue;
+    const baseEntry = own(baseRegistry?.extensions, id);
+    if (baseEntry && baseEntry.status !== "delisted" && headEntry?.status === "delisted") {
+      matrix.push({ id, scope: "metadata", runner: "ubuntu-latest" });
+      seen.add(id);
+    }
   }
 
   return {
@@ -150,7 +181,7 @@ export function computeChangedPlan({ baseRef, cwd = process.cwd() } = {}) {
   };
 }
 
-if (import.meta.url === "file://" + process.argv[1]) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const plan = computeChangedPlan({ baseRef: process.argv[2] });
   console.log(JSON.stringify(plan));
 }

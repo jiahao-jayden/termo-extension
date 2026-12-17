@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const FORBIDDEN_TERMO_FIELDS = [
   "official",
@@ -249,7 +251,25 @@ export function verifyPullRequest({
   return { ok: errors.length === 0, errors };
 }
 
-if (import.meta.url === "file://" + process.argv[1]) {
+function findSymlinks(rootDir) {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules" || entry.name === ".git") continue;
+      const full = join(dir, entry.name);
+      const stat = lstatSync(full);
+      if (stat.isSymbolicLink()) {
+        found.push(full);
+      } else if (stat.isDirectory()) {
+        walk(full);
+      }
+    }
+  };
+  walk(rootDir);
+  return found;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const baseRef = process.argv[2] ?? "HEAD";
   const prAuthor = process.env.PR_AUTHOR ?? "";
   const reviewers = (process.env.APPROVING_REVIEWERS ?? "")
@@ -274,6 +294,11 @@ if (import.meta.url === "file://" + process.argv[1]) {
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .toSorted();
+  const symlinks = onDiskIds.flatMap((id) => findSymlinks(join("extensions", id)));
+  if (symlinks.length > 0) {
+    for (const link of symlinks) console.error(`ERROR: 扩展目录禁止包含符号链接：${link}`);
+    process.exit(1);
+  }
   const manifestsByDir = Object.fromEntries(
     onDiskIds.map((id) => [
       id,

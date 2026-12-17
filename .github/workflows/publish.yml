@@ -1,0 +1,128 @@
+name: Publish extensions to Termo Market
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Optional base commit SHA to diff from (empty rebuilds all active extensions)"
+        required: false
+        default: ""
+concurrency:
+  group: publish-market
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      runtime_matrix: ${{ steps.plan.outputs.runtime_matrix }}
+      metadata_only: ${{ steps.plan.outputs.metadata_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify registry consistency and symlink safety
+        run: node scripts/verify-pr.mjs HEAD
+      - id: plan
+        env:
+          BASE: ${{ github.event.inputs.base_ref || github.event.before }}
+        run: |
+          PLAN="$(node scripts/changed-extensions.mjs "$BASE")"
+          echo "runtime_matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).runtimeMatrix))' "$PLAN")" >> "$GITHUB_OUTPUT"
+          echo "metadata_only=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).metadataOnly))' "$PLAN")" >> "$GITHUB_OUTPUT"
+
+  # Isolated untrusted build job: executes author code & dependencies with ZERO signing or Cloud secrets.
+  build:
+    needs: plan
+    if: needs.plan.outputs.runtime_matrix != '[]'
+    strategy:
+      fail-fast: true
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.runtime_matrix) }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install extension dependencies without lifecycle scripts
+        working-directory: extensions/${{ matrix.id }}
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Typecheck and test extension
+        working-directory: extensions/${{ matrix.id }}
+        run: |
+          bun run typecheck
+          bun run test
+      - name: Package standalone .termoext archive
+        env:
+          EXT_ID: ${{ matrix.id }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          node scripts/package-extension.mjs "extensions/$EXT_ID" "dist-artifacts/$EXT_ID/$EXT_ID.termoext"
+          node -e '
+            const fs = require("node:fs");
+            fs.writeFileSync(
+              `dist-artifacts/${process.env.EXT_ID}/provenance.json`,
+              JSON.stringify({
+                extensionId: process.env.EXT_ID,
+                sourceCommit: process.env.SOURCE_COMMIT,
+                builtAt: new Date().toISOString(),
+              }, null, 2) + "\n",
+            );
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ext-pkg-${{ matrix.id }}
+          path: dist-artifacts/${{ matrix.id }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # Isolated signing & Cloud publishing job: NEVER runs bun install, author scripts, or extension code.
+  publish:
+    needs: [plan, build]
+    if: >-
+      always() &&
+      needs.plan.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped') &&
+      (needs.plan.outputs.runtime_matrix != '[]' || needs.plan.outputs.metadata_only != '[]')
+    runs-on: ubuntu-latest
+    environment: market-publish
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.runtime_matrix != '[]'
+        with:
+          pattern: ext-pkg-*
+          path: downloaded-artifacts
+      - name: Verify, sign, and publish to Cloud (R2 + D1)
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUNTIME_MATRIX: ${{ needs.plan.outputs.runtime_matrix }}
+          METADATA_ONLY: ${{ needs.plan.outputs.metadata_only }}
+          ARTIFACTS_DIR: downloaded-artifacts
+          MARKET_CLOUD_URL: ${{ secrets.MARKET_CLOUD_URL }}
+          MARKET_PUBLISH_TOKEN: ${{ secrets.MARKET_PUBLISH_TOKEN }}
+          MARKET_SIGNING_KEY_ID: ${{ secrets.MARKET_SIGNING_KEY_ID }}
+          MARKET_SIGNING_PRIVATE_KEY: ${{ secrets.MARKET_SIGNING_PRIVATE_KEY }}
+        run: node scripts/publish-release.mjs
