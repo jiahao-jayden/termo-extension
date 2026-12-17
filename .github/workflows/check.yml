@@ -1,0 +1,50 @@
+name: Check extensions
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      ids: ${{ steps.extensions.outputs.ids }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: extensions
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: echo "ids=$(node scripts/changed-extensions.mjs "$BASE")" >> "$GITHUB_OUTPUT"
+  check:
+    needs: changes
+    if: needs.changes.outputs.ids != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        extension: ${{ fromJSON(needs.changes.outputs.ids) }}
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: extensions/${{ matrix.extension }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run build
