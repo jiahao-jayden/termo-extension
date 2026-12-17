@@ -6,13 +6,30 @@ import {
   dateGroupLabel,
   emptyTranscriptHint,
 } from "./format";
-import { MicIcon, SearchIcon, KeyIcon, PlayIcon, PauseIcon, CopyIcon } from "./icons";
-import { settings } from "@termo/extension/page";
-import { ASR_PROVIDER_PRESETS } from "../../transcription/presets";
+import {
+  Badge,
+  Button,
+  Dialog,
+  DropdownMenu,
+  EmptyState,
+  Icon,
+  List,
+  ListItem,
+  ScrollArea,
+  SearchField,
+  Sidebar,
+  Slider,
+  Spinner,
+  SplitView,
+  ToastProvider,
+  toast,
+} from "@termo/extension/ui";
+import { ProviderSettings } from "./provider-settings";
 import styles from "./style.css";
 import { backend, useMeetings, useRecording } from "./use-meetings";
 import { useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import type { MeetingRecord } from "../../session/types";
+
 const STATUS_META: Record<
   MeetingRecord["status"],
   {
@@ -31,12 +48,14 @@ const STATUS_META: Record<
   failed: { label: "处理失败", tone: "error" },
 };
 
-const PROTOCOL_LABELS: Record<string, string> = {
-  "openai-audio": "OpenAI / OpenRouter STT",
-  "openai-multimodal": "Multimodal Audio",
-  "foundry-speech": "Microsoft Foundry",
-  "elevenlabs-realtime": "ElevenLabs Scribe",
-};
+const badgeTone = {
+  recording: "error",
+  attention: "warning",
+  working: "info",
+  ready: "success",
+  error: "error",
+  neutral: "secondary",
+} as const;
 
 const STYLE_ID = "termo-meeting-notes-main-style";
 
@@ -53,15 +72,10 @@ function studioBarClass(paused: boolean, isMe: boolean): string {
 export function Page() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [showKeyPopover, setShowKeyPopover] = useState(false);
-  const keyField = useRef<HTMLInputElement>(null);
-
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deletion, setDeletion] = useState<"audio" | "meeting" | null>(null);
   const [confirmingCancel, setConfirmingCancel] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
   const [waveTick, setWaveTick] = useState(0);
 
-  // Audio playback state
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const [playing, setPlaying] = useState(false);
@@ -77,17 +91,8 @@ export function Page() {
     document.head.appendChild(style);
   }, []);
 
-  const showToast = setToast;
-  const { meetings, activeStatus, providerInfo, runAction, busy, loading, failed } = useMeetings(
-    search,
-    showToast,
-  );
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2600);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-
+  const { meetings, activeStatus, providerInfo, providerFailed, runAction, busy, loading, failed } =
+    useMeetings(search);
   useEffect(() => {
     if (!activeStatus) setConfirmingCancel(false);
   }, [activeStatus]);
@@ -113,7 +118,7 @@ export function Page() {
 
   const audioUrl = useRecording(selected);
   useEffect(() => {
-    setDeletingId(null);
+    setDeletion(null);
     setPlaying(false);
     setCurrentTimeSec(0);
     setAudioDurationSec(0);
@@ -146,239 +151,122 @@ export function Page() {
     activeStatus.meetingId === selected.id &&
     (selected.status === "recording" || selected.status === "paused");
 
-  return (
-    <div className="mn-shell">
-      <aside className="mn-rail" aria-label="会议记录列表">
-        <div className="mn-rail-header">
-          <h1 className="mn-rail-title">会议纪要</h1>
-          <div className="mn-rail-header-actions">
-            <button
-              type="button"
-              className={`mn-icon-btn ${showKeyPopover ? "mn-icon-btn-active" : ""}`}
-              aria-label="语音转写凭据与模型配置"
-              title="转写 API Key 配置"
-              onClick={() => setShowKeyPopover((v) => !v)}
-            >
-              <KeyIcon />
-              {providerInfo && !providerInfo.configured && <span className="mn-notify-dot" />}
-            </button>
-            {activeStatus ? (
-              <button
-                type="button"
-                className="mn-btn mn-btn-sm mn-btn-destructive"
-                disabled={busy}
-                onClick={() =>
-                  void runAction(
-                    () => backend.stop({ meetingId: activeStatus.meetingId }),
-                    "已停止录音",
-                  )
-                }
-              >
-                停止录音
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="mn-btn mn-btn-sm mn-btn-primary"
-                disabled={busy}
-                onClick={() =>
-                  void runAction(async () => {
-                    const started = await backend.start();
-                    setSearch("");
-                    setSelectedId(started.id);
-                  }, "已开始录音")
-                }
-              >
-                <MicIcon size={12} />
-                开始录音
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="mn-search-wrap">
-          <span className="mn-search-icon">
-            <SearchIcon />
-          </span>
-          <input
-            type="search"
-            className="mn-search-input"
-            placeholder="搜索标题或逐字稿"
-            aria-label="搜索会议记录"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+  function startRecording() {
+    runAction(async () => {
+      const started = await backend.start();
+      setSearch("");
+      setSelectedId(started.id);
+    }, "已开始录音");
+  }
+  const sidebar = (
+    <Sidebar
+      title="会议纪要"
+      actions={
+        <>
+          <ProviderSettings
+            providerInfo={providerInfo}
+            failed={providerFailed}
+            busy={busy}
+            runAction={runAction}
           />
-          {search && (
-            <button
-              type="button"
-              className="mn-search-clear"
-              aria-label="清空搜索"
-              onClick={() => setSearch("")}
-            >
-              ×
-            </button>
-          )}
-        </div>
-
-        {showKeyPopover && (
-          <div className="mn-key-popover" role="region" aria-label="语音转写配置">
-            <div className="mn-key-header">
-              <span className="mn-key-title">语音转写 API Key</span>
-              <span
-                className={`mn-badge ${providerInfo?.configured ? "mn-badge-ready" : "mn-badge-attention"}`}
-              >
-                {providerInfo?.configured ? "已配置" : "未配置"}
-              </span>
-            </div>
-            {providerInfo && (
-              <select
-                className="mn-input"
-                aria-label="转写服务预设"
-                value={providerInfo.preset}
-                disabled={busy}
-                onChange={(event) => {
-                  const preset = event.currentTarget.value;
-                  if (keyField.current) keyField.current.value = "";
-                  runAction(() => settings.update("preset", preset));
-                }}
-              >
-                <option value="custom">自定义服务</option>
-                {ASR_PROVIDER_PRESETS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.label}
-                  </option>
-                ))}
-              </select>
-            )}
-            {providerInfo && (
-              <div className="mn-key-meta">
-                {providerInfo.origin ?? "请在扩展设置中填写转写服务地址"}
-                <br />
-                {PROTOCOL_LABELS[providerInfo.protocol] ?? providerInfo.protocol} ·{" "}
-                {providerInfo.model} ·{" "}
-                {providerInfo.timing === "realtime" ? "实时转写" : "手动确认"}
-              </div>
-            )}
-            <form
-              key={providerInfo?.origin}
-              className="mn-key-row"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const input = keyField.current;
-                if (busy || !input?.value.trim() || !providerInfo?.origin) return;
-                const saving = backend.saveApiKey({
-                  apiKey: input.value.trim(),
-                  origin: providerInfo.origin,
-                });
-                input.value = "";
-                void runAction(async () => {
-                  await saving;
-                  setShowKeyPopover(false);
-                }, "API Key 已保存到系统钥匙串");
-              }}
-            >
-              <input
-                disabled={!providerInfo?.origin || busy}
-                type="password"
-                ref={keyField}
-                required
-                autoComplete="off"
-                className="mn-input"
-                placeholder={providerInfo?.configured ? "输入新 Key 以替换" : "粘贴 API Key"}
-                aria-label="语音转写 API Key"
-              />
-              <button
-                type="submit"
-                className="mn-btn mn-btn-sm mn-btn-outline"
-                disabled={busy || !providerInfo?.origin}
-              >
-                保存
-              </button>
-            </form>
-          </div>
-        )}
-
-        <div className="mn-list" role="listbox" aria-label="历史会议">
-          {meetings.length === 0 ? (
-            <div className="mn-list-empty">{search ? "没有匹配的会议记录" : "暂无会议记录"}</div>
-          ) : (
-            groupedMeetings.map((group) => (
-              <div key={group.label}>
-                <div className="mn-group-label">{group.label}</div>
-                {group.items.map((meeting) => {
-                  const meta = STATUS_META[meeting.status];
-                  const isSelected = meeting.id === selected?.id;
-                  return (
-                    <button
-                      key={meeting.id}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      data-selected={isSelected}
-                      className="mn-row"
-                      onClick={() => setSelectedId(meeting.id)}
-                    >
-                      <div className="mn-row-top">
-                        <span className={`mn-dot mn-dot-${meta.tone}`} />
-                        <span className="mn-row-title">{meeting.notes?.title ?? "未命名会议"}</span>
-                      </div>
-                      <div className="mn-row-meta">
-                        <span>{meta.label}</span>
-                        <span>·</span>
-                        <span>{formatDateTime(meeting.startedAt)}</span>
-                        {meeting.durationMs > 0 && (
-                          <>
-                            <span>·</span>
-                            <span>{formatDuration(meeting.durationMs)}</span>
-                          </>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ))
-          )}
-        </div>
-      </aside>
-
-      <main className="mn-main">
-        {loading && (
-          <div className="mn-empty-stage" role="status">
-            正在加载会议记录…
-          </div>
-        )}
-        {failed && (
-          <div className="mn-alert-error" role="alert">
-            会议记录加载失败，正在重试。
-          </div>
-        )}
-        {!loading && !failed && !selected && (
-          <div className="mn-empty-stage">
-            <div className="mn-empty-icon">
-              <MicIcon size={22} />
-            </div>
-            <h2 className="mn-empty-title">{search ? "没有匹配的会议记录" : "还没有会议记录"}</h2>
-            <p className="mn-empty-desc">
-              {search
-                ? "换个关键词，或清空搜索查看全部会议。"
-                : "会议开始时可在悬浮窗录音，也可以在这里手动开始。"}
-            </p>
-            <button
-              type="button"
-              className="mn-btn mn-btn-primary"
+          {activeStatus && !isSelectedActive && (
+            <Button
+              size="sm"
+              variant="destructive"
               disabled={busy}
               onClick={() =>
-                void runAction(async () => {
-                  const started = await backend.start();
-                  setSelectedId(started.id);
-                }, "已开始录音")
+                runAction(() => backend.stop({ meetingId: activeStatus.meetingId }), "已停止录音")
               }
             >
-              <MicIcon size={13} />
+              停止录音
+            </Button>
+          )}
+          {!activeStatus && (selected || search) && (
+            <Button size="sm" disabled={busy} onClick={startRecording}>
+              <Icon name="microphone" size={14} />
               开始录音
-            </button>
+            </Button>
+          )}
+        </>
+      }
+      search={
+        <SearchField
+          aria-label="搜索会议记录"
+          placeholder="搜索标题或逐字稿"
+          value={search}
+          onValueChange={setSearch}
+        />
+      }
+    >
+      <List aria-label="历史会议">
+        {groupedMeetings.map((group) => (
+          <div key={group.label}>
+            <div className="mn-group-label">{group.label}</div>
+            {group.items.map((meeting) => {
+              const meta = STATUS_META[meeting.status];
+              const isSelected = meeting.id === selected?.id;
+              return (
+                <ListItem
+                  key={meeting.id}
+                  selected={isSelected}
+                  onClick={() => setSelectedId(meeting.id)}
+                >
+                  <div className="mn-row-top">
+                    <span className={`mn-dot mn-dot-${meta.tone}`} />
+                    <span className="mn-row-title">{meeting.notes?.title ?? "未命名会议"}</span>
+                  </div>
+                  <div className="mn-row-meta">
+                    <span>{meta.label}</span>
+                    <span>·</span>
+                    <span>{formatDateTime(meeting.startedAt)}</span>
+                    {meeting.durationMs > 0 && (
+                      <>
+                        <span>·</span>
+                        <span>{formatDuration(meeting.durationMs)}</span>
+                      </>
+                    )}
+                  </div>
+                </ListItem>
+              );
+            })}
           </div>
+        ))}
+      </List>
+    </Sidebar>
+  );
+  return (
+    <ToastProvider>
+      <SplitView sidebar={sidebar}>
+        {loading && <EmptyState title="正在加载会议记录…" icon={<Spinner />} />}
+        {failed && (
+          <EmptyState
+            title="会议记录加载失败"
+            description="正在重试…"
+            icon={<Icon name="error" />}
+          />
+        )}
+        {!loading && !failed && !selected && (
+          <EmptyState
+            title={search ? "没有匹配的会议记录" : "还没有会议记录"}
+            icon={<Icon name={search ? "search" : "microphone"} size={22} />}
+            description={
+              search
+                ? "换个关键词，或清空搜索查看全部会议。"
+                : "会议开始时可在悬浮窗录音，也可以在这里手动开始。"
+            }
+          >
+            {search && (
+              <Button variant="outline" onClick={() => setSearch("")}>
+                清空搜索
+              </Button>
+            )}
+            {!search && !activeStatus && (
+              <Button onClick={startRecording} disabled={busy}>
+                <Icon name="microphone" size={14} />
+                开始录音
+              </Button>
+            )}
+          </EmptyState>
         )}
         {selected && (
           <>
@@ -386,9 +274,9 @@ export function Page() {
               <div className="mn-detail-heading">
                 <h2 className="mn-detail-title">{selected.notes?.title ?? "未命名会议"}</h2>
                 <div className="mn-detail-meta">
-                  <span className={`mn-badge mn-badge-${STATUS_META[selected.status].tone}`}>
+                  <Badge variant={badgeTone[STATUS_META[selected.status].tone]}>
                     {STATUS_META[selected.status].label}
-                  </span>
+                  </Badge>
                   <span>{formatDateTime(selected.startedAt)}</span>
                   {selected.durationMs > 0 && <span>· {formatDuration(selected.durationMs)}</span>}
                   {selected.app && <span>· {selected.app}</span>}
@@ -398,9 +286,10 @@ export function Page() {
               <div className="mn-detail-actions">
                 {isSelectedActive && (
                   <>
-                    <button
+                    <Button
                       type="button"
-                      className="mn-btn mn-btn-outline"
+                      size="sm"
+                      variant="outline"
                       disabled={busy}
                       onClick={() =>
                         void runAction(
@@ -410,25 +299,27 @@ export function Page() {
                       }
                     >
                       {selected.status === "paused" ? "继续" : "暂停"}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
-                      className="mn-btn mn-btn-destructive"
+                      size="sm"
+                      variant="destructive"
                       disabled={busy}
                       onClick={() =>
                         void runAction(() => backend.stop({ meetingId: selected.id }), "已停止录音")
                       }
                     >
                       停止录音
-                    </button>
+                    </Button>
                   </>
                 )}
 
                 {(selected.status === "ready" || selected.status === "failed") &&
                   selected.transcript.length > 0 && (
-                    <button
+                    <Button
                       type="button"
-                      className="mn-btn mn-btn-outline"
+                      size="sm"
+                      variant="outline"
                       disabled={busy}
                       onClick={() =>
                         void runAction(
@@ -438,13 +329,14 @@ export function Page() {
                       }
                     >
                       重新生成
-                    </button>
+                    </Button>
                   )}
 
                 {selected.status !== "recording" && selected.status !== "paused" && (
-                  <button
+                  <Button
                     type="button"
-                    className="mn-btn mn-btn-outline"
+                    size="sm"
+                    variant="outline"
                     disabled={busy}
                     onClick={() =>
                       void runAction(async () => {
@@ -456,72 +348,83 @@ export function Page() {
                       }, "Markdown 已复制到剪贴板")
                     }
                   >
-                    <CopyIcon />
+                    <Icon name="copy" size={14} />
                     复制 Markdown
-                  </button>
+                  </Button>
                 )}
 
-                {!selected.audioDeleted &&
-                  selected.audioChunks.length > 0 &&
-                  ["ready", "failed", "recorded"].includes(selected.status) && (
-                    <button
-                      type="button"
-                      className="mn-btn mn-btn-ghost-danger"
-                      disabled={busy}
-                      onClick={() =>
-                        void runAction(
-                          () => backend.deleteAudio({ meetingId: selected.id }),
-                          "原始音频已删除",
-                        )
-                      }
-                    >
-                      删除音频
-                    </button>
-                  )}
                 {["recorded", "ready", "failed"].includes(selected.status) && (
-                  <button
-                    type="button"
-                    className="mn-btn mn-btn-ghost-danger"
-                    disabled={busy}
-                    onClick={() => setDeletingId(selected.id)}
-                  >
-                    删除会议
-                  </button>
+                  <DropdownMenu
+                    trigger={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="更多会议操作"
+                        disabled={busy}
+                      >
+                        <Icon name="more" />
+                      </Button>
+                    }
+                    items={[
+                      ...(!selected.audioDeleted && selected.audioChunks.length > 0
+                        ? [
+                            {
+                              id: "audio",
+                              label: "删除音频",
+                              destructive: true,
+                              onClick: () => setDeletion("audio"),
+                            },
+                          ]
+                        : []),
+                      {
+                        id: "meeting",
+                        label: "删除会议",
+                        destructive: true,
+                        onClick: () => setDeletion("meeting"),
+                      },
+                    ]}
+                  />
                 )}
               </div>
             </header>
-
-            <div className="mn-detail-scroll">
-              {deletingId === selected.id && (
-                <section className="mn-confirm-card" role="alertdialog" aria-label="删除会议记录">
-                  <div className="mn-confirm-copy">
-                    <span className="mn-confirm-title">删除这场会议？</span>
-                    <span className="mn-confirm-sub">
-                      本机录音、逐字稿和纪要会一并删除。已创建的待办会保留。
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="mn-btn mn-btn-outline"
-                    onClick={() => setDeletingId(null)}
-                  >
+            <Dialog
+              open={deletion !== null}
+              onOpenChange={(open) => {
+                if (!open) setDeletion(null);
+              }}
+              title={deletion === "audio" ? "删除原始音频？" : "删除这场会议？"}
+              description={
+                deletion === "audio"
+                  ? "将无法再回放或重新转写，已有逐字稿和纪要会保留。"
+                  : "本机录音、逐字稿和纪要会一并删除。已创建的待办会保留。"
+              }
+              actions={
+                <>
+                  <Button variant="outline" onClick={() => setDeletion(null)}>
                     取消
-                  </button>
-                  <button
-                    type="button"
-                    className="mn-btn mn-btn-destructive"
-                    disabled={busy}
-                    onClick={() =>
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    disabled={busy || !deletion}
+                    onClick={() => {
+                      if (!deletion) return;
                       runAction(
-                        () => backend.deleteMeeting({ meetingId: selected.id }),
-                        "已删除会议",
-                      )
-                    }
+                        async () => {
+                          if (deletion === "audio")
+                            await backend.deleteAudio({ meetingId: selected.id });
+                          else await backend.deleteMeeting({ meetingId: selected.id });
+                          setDeletion(null);
+                        },
+                        deletion === "audio" ? "原始音频已删除" : "已删除会议",
+                      );
+                    }}
                   >
                     确认删除
-                  </button>
-                </section>
-              )}
+                  </Button>
+                </>
+              }
+            />
+            <ScrollArea className="mn-detail-viewport" contentClassName="mn-detail-scroll">
               {isSelectedActive && activeStatus && (
                 <section className="mn-studio" aria-label="实时录音控制台">
                   <div className="mn-studio-top">
@@ -532,24 +435,24 @@ export function Page() {
                       <span className="mn-studio-clock">
                         {formatTimestamp(activeStatus.elapsedMs)}
                       </span>
-                      <span className="mn-studio-mode-pill">
-                        {selected.timing === "realtime" ? "实时转写" : "手动录后转写"}
-                      </span>
+                      <Badge>{selected.timing === "realtime" ? "实时转写" : "手动录后转写"}</Badge>
                     </div>
                     <div className="mn-detail-actions">
                       {confirmingCancel ? (
                         <>
-                          <button
+                          <Button
                             type="button"
-                            className="mn-btn mn-btn-sm mn-btn-ghost"
+                            size="sm"
+                            variant="ghost"
                             disabled={busy}
                             onClick={() => setConfirmingCancel(false)}
                           >
                             保留录音
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
-                            className="mn-btn mn-btn-sm mn-btn-ghost-danger"
+                            size="sm"
+                            variant="destructive-soft"
                             disabled={busy}
                             onClick={() =>
                               void runAction(async () => {
@@ -559,27 +462,28 @@ export function Page() {
                             }
                           >
                             确认丢弃
-                          </button>
+                          </Button>
                         </>
                       ) : (
-                        <button
+                        <Button
                           type="button"
-                          className="mn-btn mn-btn-sm mn-btn-ghost-danger"
+                          size="sm"
+                          variant="destructive-soft"
                           disabled={busy}
                           onClick={() =>
                             void runAction(async () => {
                               const res = await backend.cancel({ confirmed: false });
                               if (res.requiresConfirmation) {
                                 setConfirmingCancel(true);
-                                showToast("录音已超过 30 秒，请再次点击「确认丢弃」");
+                                toast("录音已超过 30 秒，请再次点击「确认丢弃」");
                               } else if (res.canceled) {
-                                showToast("已取消本次录音");
+                                toast("已取消本次录音");
                               }
                             })
                           }
                         >
                           取消并丢弃
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -616,9 +520,10 @@ export function Page() {
                       </span>
                     </div>
                     {activeStatus.silenceCountdownSec && (
-                      <button
+                      <Button
                         type="button"
-                        className="mn-btn mn-btn-outline"
+                        size="sm"
+                        variant="outline"
                         onClick={() =>
                           void runAction(() =>
                             backend.continueRecording({ meetingId: activeStatus.meetingId }),
@@ -626,12 +531,10 @@ export function Page() {
                         }
                       >
                         {activeStatus.silenceCountdownSec} 秒后停止，继续录音
-                      </button>
+                      </Button>
                     )}
                     {activeStatus.degradedReason && (
-                      <span className="mn-badge mn-badge-attention">
-                        单轨模式 · {activeStatus.degradedReason}
-                      </span>
+                      <Badge variant="warning">单轨模式 · {activeStatus.degradedReason}</Badge>
                     )}
                   </div>
                 </section>
@@ -653,9 +556,10 @@ export function Page() {
                           : `手动模式下录音阶段未上传任何音频。确认后将使用 ${providerInfo?.model ?? "已配置模型"} 进行整段转写并生成纪要。`}
                       </span>
                     </div>
-                    <button
+                    <Button
                       type="button"
-                      className="mn-btn mn-btn-primary"
+                      size="sm"
+                      variant="primary"
                       disabled={busy}
                       onClick={() =>
                         void runAction(
@@ -667,7 +571,7 @@ export function Page() {
                       }
                     >
                       {selected.status === "failed" ? "重试转写并生成纪要" : "确认转写并生成纪要"}
-                    </button>
+                    </Button>
                   </section>
                 )}
 
@@ -721,22 +625,23 @@ export function Page() {
                               {item.text}
                               {item.owner && <span className="mn-owner-chip">@{item.owner}</span>}
                             </div>
-                            <button
+                            <Button
                               type="button"
-                              className="mn-btn mn-btn-sm mn-btn-ghost"
+                              size="sm"
+                              variant="ghost"
                               onClick={() => {
                                 const text = item.owner
                                   ? `${item.text} (@${item.owner})`
                                   : item.text;
                                 void copyTextToClipboard(text).then((ok) => {
-                                  showToast(
+                                  toast(
                                     ok ? "已复制待办内容" : "当前环境不允许写入剪贴板，请手动复制",
                                   );
                                 });
                               }}
                             >
                               复制
-                            </button>
+                            </Button>
                           </div>
                         ))}
                       </div>
@@ -755,14 +660,16 @@ export function Page() {
                   <div className="mn-group-card">
                     {selected.transcript.map((seg) => (
                       <div key={seg.id} className="mn-transcript-row">
-                        <button
+                        <Button
                           type="button"
-                          className="mn-ts-btn"
+                          variant="ghost"
+                          size="xs"
+                          disabled={!audioUrl}
                           title={audioUrl ? "点击跳转到该时间点播放" : undefined}
                           onClick={() => seekToMs(seg.startMs)}
                         >
                           {formatTimestamp(seg.startMs)}
-                        </button>
+                        </Button>
                         <span
                           className={`mn-speaker-pill ${seg.speaker === "我" ? "mn-speaker-pill-me" : ""}`}
                         >
@@ -774,7 +681,7 @@ export function Page() {
                   </div>
                 )}
               </section>
-            </div>
+            </ScrollArea>
 
             {audioUrl && (
               <div className="mn-player" role="region" aria-label="会议录音回放">
@@ -789,54 +696,47 @@ export function Page() {
                 >
                   <track kind="captions" />
                 </audio>
-                <button
+                <Button
                   type="button"
-                  className="mn-player-btn"
+                  size="icon"
                   aria-label={playing ? "暂停回放" : "播放录音"}
                   onClick={togglePlay}
                 >
-                  {playing ? <PauseIcon /> : <PlayIcon />}
-                </button>
+                  {playing ? <Icon name="pause" size={14} /> : <Icon name="play" size={14} />}
+                </Button>
                 <span className="mn-player-time">
                   {formatTimestamp(currentTimeSec * 1000)} /{" "}
                   {formatTimestamp(
                     (audioDurationSec > 0 ? audioDurationSec : selected.durationMs / 1000) * 1000,
                   )}
                 </span>
-                <input
-                  type="range"
+                <Slider
                   className="mn-player-range"
                   aria-label="播放进度"
                   min={0}
                   max={audioDurationSec > 0 ? audioDurationSec : 1}
                   step={0.1}
                   value={Math.min(currentTimeSec, audioDurationSec > 0 ? audioDurationSec : 1)}
-                  onChange={(e) => {
+                  onValueChange={(next) => {
                     const el = audioRef.current;
-                    const next = Number(e.target.value);
                     if (el && Number.isFinite(next)) el.currentTime = next;
                     setCurrentTimeSec(next);
                   }}
                 />
-                <button
+                <Button
                   type="button"
-                  className="mn-speed-btn"
+                  size="xs"
+                  variant="outline"
                   aria-label="切换播放倍速"
                   onClick={cycleSpeed}
                 >
                   {playbackRate}×
-                </button>
+                </Button>
               </div>
             )}
           </>
         )}
-
-        {toast && (
-          <div className="mn-toast" role="status">
-            {toast}
-          </div>
-        )}
-      </main>
-    </div>
+      </SplitView>
+    </ToastProvider>
   );
 }

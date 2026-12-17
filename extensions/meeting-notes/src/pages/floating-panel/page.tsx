@@ -1,9 +1,13 @@
+import { Badge, Button, Icon, ScrollArea, Spinner } from "@termo/extension/ui";
 import styles from "./style.css";
 import { createBackendClient } from "@termo/extension/page";
 import { useEffect, useInsertionEffect, useState } from "react";
-import { meetingNotesContract } from "../../contract";
 import { Check } from "typebox/value";
-import { FloatingPanelSchema, type FloatingPanelViewState } from "../../contract";
+import {
+  meetingNotesContract,
+  FloatingPanelSchema,
+  type FloatingPanelViewState,
+} from "../../contract";
 
 const backend = createBackendClient(meetingNotesContract);
 
@@ -72,87 +76,6 @@ function WaveformBars({
   );
 }
 
-function PauseIcon() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-      <rect x="2" y="1.5" width="3" height="9" rx="1" />
-      <rect x="7" y="1.5" width="3" height="9" rx="1" />
-    </svg>
-  );
-}
-
-function PlayIcon() {
-  return (
-    <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-      <path d="M3 1.8a.6.6 0 0 1 .9-.52l6.6 4.2a.6.6 0 0 1 0 1.04l-6.6 4.2A.6.6 0 0 1 3 10.2V1.8Z" />
-    </svg>
-  );
-}
-
-function StopSquareIcon() {
-  return (
-    <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
-      <rect x="1.5" y="1.5" width="7" height="7" rx="1.8" />
-    </svg>
-  );
-}
-
-function ChevronIcon({ up }: { up: boolean }) {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 12 12"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      style={{ transform: up ? "rotate(180deg)" : undefined, transition: "transform 160ms ease" }}
-      aria-hidden="true"
-    >
-      <path d="M2.75 4.5 6 7.75 9.25 4.5" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg
-      width="11"
-      height="11"
-      viewBox="0 0 12 12"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M3 3l6 6M9 3 3 9" />
-    </svg>
-  );
-}
-
-function MicIcon() {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="5.5" y="2" width="5" height="8" rx="2.5" />
-      <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0" />
-      <path d="M8 12v2.2" />
-    </svg>
-  );
-}
-
 export function Page() {
   const [view, setView] = useState<FloatingPanelViewState>(initialViewState);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -212,23 +135,25 @@ export function Page() {
             {view.app ? `检测到 ${view.app}` : "检测到正在进行的会议"}
           </span>
           <div className="fp-controls fp-nodrag">
-            <button
+            <Button
               type="button"
-              className="fp-cta fp-cta-primary"
+              size="xs"
+              variant="primary"
               onClick={() => void backend.start({ app: view.app })}
             >
-              <MicIcon />
+              <Icon name="microphone" size={14} />
               开始录音
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="fp-icon-btn fp-icon-btn-ghost"
+              size="icon-sm"
+              variant="ghost"
               aria-label="忽略本次会议"
               title="忽略"
               onClick={() => void backend.dismissDetected()}
             >
-              <CloseIcon />
-            </button>
+              <Icon name="close" size={14} />
+            </Button>
           </div>
         </div>
       </div>
@@ -242,24 +167,26 @@ export function Page() {
           <span className="fp-dot fp-dot-attention" />
           <span className="fp-label">录音已保存 · {formatTimer(view.durationMs)}</span>
           <div className="fp-controls fp-nodrag">
-            <button
+            <Button
               type="button"
-              className="fp-cta fp-cta-primary"
+              size="xs"
+              variant="primary"
               onClick={() =>
                 view.meetingId && void backend.confirmTranscription({ meetingId: view.meetingId })
               }
             >
               确认转写
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="fp-icon-btn fp-icon-btn-ghost"
+              size="icon-sm"
+              variant="ghost"
               aria-label="打开会议纪要"
               title="打开主页面"
               onClick={() => void backend.openMain()}
             >
-              <ChevronIcon up={false} />
-            </button>
+              <Icon name="arrow-down" size={14} />
+            </Button>
           </div>
         </div>
       </div>
@@ -272,19 +199,21 @@ export function Page() {
       <div className="fp-root">
         <div className="fp-surface fp-pill" role="status">
           {view.mode === "processing" ? (
-            <span className="fp-spinner" aria-hidden="true" />
+            <Spinner />
           ) : (
             <span className={`fp-dot ${view.mode === "ready" ? "fp-dot-ready" : "fp-dot-error"}`} />
           )}
           <span className="fp-label">{label}</span>
           {view.mode !== "processing" && (
-            <button
+            <Button
               type="button"
-              className="fp-cta fp-cta-secondary fp-nodrag"
+              size="xs"
+              variant="secondary"
+              className="fp-nodrag"
               onClick={() => void backend.openMain()}
             >
               查看纪要
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -299,20 +228,22 @@ export function Page() {
           <span className="fp-dot fp-dot-attention" />
           <span className="fp-label">{view.silenceCountdownSec} 秒后自动停止</span>
           <div className="fp-controls fp-nodrag">
-            <button
+            <Button
               type="button"
-              className="fp-cta fp-cta-secondary"
+              size="xs"
+              variant="secondary"
               onClick={() => void backend.stop({ meetingId })}
             >
               停止
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="fp-cta fp-cta-primary"
+              size="xs"
+              variant="primary"
               onClick={() => void backend.continueRecording({ meetingId })}
             >
               继续录音
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -326,20 +257,22 @@ export function Page() {
           <span className="fp-dot fp-dot-error" />
           <span className="fp-label">已录 {formatTimer(displayDurationMs)}，确认丢弃？</span>
           <div className="fp-controls fp-nodrag">
-            <button
+            <Button
               type="button"
-              className="fp-cta fp-cta-secondary"
+              size="xs"
+              variant="secondary"
               onClick={() => setConfirmCancel(false)}
             >
               继续
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
-              className="fp-cta fp-cta-danger"
+              size="xs"
+              variant="destructive"
               onClick={() => void handleCancel()}
             >
               丢弃
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -357,42 +290,46 @@ export function Page() {
       <span className="fp-timer">{formatTimer(displayDurationMs)}</span>
       <WaveformBars me={meLevel} remote={remoteLevel} paused={paused} tick={tick} />
       <div className="fp-controls fp-nodrag">
-        <button
+        <Button
           type="button"
-          className="fp-icon-btn"
+          size="icon-sm"
+          variant="secondary"
           aria-label={paused ? "继续录音" : "暂停录音"}
           title={paused ? "继续" : "暂停"}
           onClick={() => void (paused ? backend.resume() : backend.pause())}
         >
-          {paused ? <PlayIcon /> : <PauseIcon />}
-        </button>
-        <button
+          {paused ? <Icon name="play" size={14} /> : <Icon name="pause" size={14} />}
+        </Button>
+        <Button
           type="button"
-          className="fp-icon-btn fp-icon-btn-stop"
+          size="icon-sm"
+          variant="destructive"
           aria-label="停止录音"
           title="停止"
           onClick={() => void backend.stop({ meetingId: view.meetingId })}
         >
-          <StopSquareIcon />
-        </button>
-        <button
+          <Icon name="stop" size={14} />
+        </Button>
+        <Button
           type="button"
-          className="fp-icon-btn"
+          size="icon-sm"
+          variant="secondary"
           aria-label={expanded ? "收起逐字稿" : "展开实时逐字稿"}
           title={expanded ? "收起" : "展开"}
           onClick={() => void backend.toggleExpanded({ expanded: !expanded })}
         >
-          <ChevronIcon up={expanded} />
-        </button>
-        <button
+          <Icon name={expanded ? "arrow-up" : "arrow-down"} size={14} />
+        </Button>
+        <Button
           type="button"
-          className="fp-icon-btn fp-icon-btn-ghost fp-icon-btn-danger-ghost"
+          size="icon-sm"
+          variant="ghost"
           aria-label="取消录音"
           title="取消"
           onClick={() => void handleCancel()}
         >
-          <CloseIcon />
-        </button>
+          <Icon name="close" size={14} />
+        </Button>
       </div>
     </>
   );
@@ -412,7 +349,7 @@ export function Page() {
       <div className="fp-surface fp-card" role="region" aria-label="会议实时逐字稿">
         <div className="fp-header-row">{controlsBar}</div>
         <div className="fp-divider" />
-        <div className="fp-transcript">
+        <ScrollArea className="fp-viewport fp-nodrag" contentClassName="fp-transcript">
           {view.recentSegments && view.recentSegments.length > 0 ? (
             view.recentSegments.map((seg) => (
               <div key={seg.id} className="fp-seg">
@@ -427,18 +364,20 @@ export function Page() {
                 : "正在等待会议语音…"}
             </div>
           )}
-        </div>
+        </ScrollArea>
         <div className="fp-footer fp-nodrag">
           {view.degradedReason ? (
-            <span className="fp-degraded-chip" title={view.degradedReason}>
-              单轨录音（{view.degradedReason}）
-            </span>
+            <Badge variant="warning">
+              <span className="fp-degraded-chip" title={view.degradedReason}>
+                单轨录音（{view.degradedReason}）
+              </span>
+            </Badge>
           ) : (
             <span className="fp-sublabel">{view.app ? `${view.app} · 双轨采集` : "双轨采集"}</span>
           )}
-          <button type="button" className="fp-link-btn" onClick={() => void backend.openMain()}>
+          <Button type="button" size="xs" variant="link" onClick={() => void backend.openMain()}>
             打开完整纪要 →
-          </button>
+          </Button>
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { QueryClient, useMutation, useQuery } from "@tanstack/react-query";
 import { createBackendClient } from "@termo/extension/page";
+import { toast } from "@termo/extension/ui";
 import { meetingNotesContract } from "../../contract";
 import type { MeetingRecord } from "../../session/types";
 
@@ -8,7 +9,7 @@ const client = new QueryClient({
   defaultOptions: { queries: { retry: 1 }, mutations: { gcTime: 0 } },
 });
 
-export function useMeetings(search: string, showToast: (message: string) => void) {
+export function useMeetings(search: string) {
   const list = useQuery(
     {
       queryKey: ["meeting", "list", search],
@@ -37,9 +38,9 @@ export function useMeetings(search: string, showToast: (message: string) => void
   const action = useMutation(
     {
       mutationFn: ({ run }: { run: () => Promise<unknown>; message?: string }) => run(),
-      onError: (error) => showToast(error.message),
+      onError: (error) => toast(error.message, "error"),
       onSuccess: (_, input) => {
-        if (input.message) showToast(input.message);
+        if (input.message) toast(input.message, "success");
       },
       onSettled: () => client.invalidateQueries({ queryKey: ["meeting"] }),
     },
@@ -49,6 +50,7 @@ export function useMeetings(search: string, showToast: (message: string) => void
     meetings: list.data ?? [],
     activeStatus: active.data,
     providerInfo: provider.data,
+    providerFailed: provider.isError,
     loading: list.isPending,
     failed: list.isError && !list.data,
     busy: action.isPending,
