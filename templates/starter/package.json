@@ -1,0 +1,45 @@
+{
+  "name": "starter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "bun tests/extension.test.ts"
+  },
+  "termo": {
+    "id": "starter",
+    "api": 1,
+    "displayName": "Starter Extension",
+    "description": "Starter Extension extension for Termo",
+    "icon": "assets/icon.svg",
+    "categories": [
+      "utility"
+    ],
+    "keywords": [
+      "starter"
+    ],
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ],
+    "minHostVersion": "0.1.0",
+    "backend": "src/backend.ts",
+    "pages": [
+      {
+        "id": "overview",
+        "title": "Starter Extension",
+        "location": "sidebar",
+        "entry": "src/pages/main/page.tsx"
+      }
+    ],
+    "panels": [
+      {
+        "id": "main",
+        "title": "Starter Extension 面板",
+        "location": "sidebar",
+        "entry": "src/panels/main.tsx"
+      }
+    ]
+  }
+}
