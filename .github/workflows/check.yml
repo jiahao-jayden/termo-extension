@@ -4,13 +4,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
+  pull-requests: read
 jobs:
-  changes:
+  plan:
     runs-on: ubuntu-latest
     outputs:
-      ids: ${{ steps.extensions.outputs.ids }}
+      runtime_matrix: ${{ steps.plan.outputs.runtime_matrix }}
+      metadata_only: ${{ steps.plan.outputs.metadata_only }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,21 +24,62 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - id: extensions
+      - id: reviews
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          REVIEWERS="$(node --input-type=module <<'EOF'
+          const res = await fetch(
+            `https://api.github.com/repos/${process.env.REPO}/pulls/${process.env.PR_NUMBER}/reviews?per_page=100`,
+            {
+              headers: {
+                Authorization: `Bearer ${process.env.GH_TOKEN}`,
+                Accept: "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+              },
+            },
+          );
+          const reviews = res.ok ? await res.json() : [];
+          const latest = new Map();
+          for (const review of reviews) {
+            if (review.user?.login && review.state && review.state !== "COMMENTED") {
+              latest.set(review.user.login, review.state);
+            }
+          }
+          const approved = [...latest.entries()]
+            .filter(([, state]) => state === "APPROVED")
+            .map(([user]) => user);
+          console.log(approved.join(","));
+          EOF
+          )"
+          echo "approved=$REVIEWERS" >> "$GITHUB_OUTPUT"
+      - name: Verify registry ownership and extension IDs
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: echo "ids=$(node scripts/changed-extensions.mjs "$BASE")" >> "$GITHUB_OUTPUT"
+          PR_AUTHOR: ${{ github.event.pull_request.user.login || github.actor }}
+          APPROVING_REVIEWERS: ${{ steps.reviews.outputs.approved }}
+        run: node scripts/verify-pr.mjs "$BASE"
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          PLAN="$(node scripts/changed-extensions.mjs "$BASE")"
+          echo "runtime_matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).runtimeMatrix))' "$PLAN")" >> "$GITHUB_OUTPUT"
+          echo "metadata_only=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).metadataOnly))' "$PLAN")" >> "$GITHUB_OUTPUT"
   check:
-    needs: changes
-    if: needs.changes.outputs.ids != '[]'
+    needs: plan
+    if: needs.plan.outputs.runtime_matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
-        extension: ${{ fromJSON(needs.changes.outputs.ids) }}
-    runs-on: macos-latest
+        include: ${{ fromJSON(needs.plan.outputs.runtime_matrix) }}
+    runs-on: ${{ matrix.runner }}
     defaults:
       run:
-        working-directory: extensions/${{ matrix.extension }}
+        working-directory: extensions/${{ matrix.id }}
     steps:
       - uses: actions/checkout@v4
         with:
