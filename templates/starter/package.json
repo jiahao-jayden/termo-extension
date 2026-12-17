@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "bun tests/extension.test.ts"
+    "test": "bun tests/extension.test.ts",
+    "build": "bun scripts/build.mjs"
   },
   "termo": {
     "id": "starter",
@@ -41,5 +42,9 @@
         "entry": "src/panels/main.tsx"
       }
     ]
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "5.9.3"
   }
 }
