@@ -15,6 +15,7 @@ declare module "@termo/extension/manifest" {
         default: string;
       };
       entry: string;
+      type?: "react" | "static";
       location: "sidebar" | "thread-sidebar" | "settings" | "floating-panel";
     })[];
     panels?: ({
@@ -31,6 +32,7 @@ declare module "@termo/extension/manifest" {
         default: string;
       };
       entry: string;
+      type?: "react" | "static";
       fileTypes: string[];
     })[];
     settings?: Record<string, {
@@ -103,8 +105,10 @@ declare module "@termo/extension/manifest" {
       default: string;
     };
     entry: string;
+    type?: "react" | "static";
     location: "sidebar" | "thread-sidebar" | "settings" | "floating-panel";
   };
+  export type ExtensionPageType = "react" | "static";
   export type ExtensionPanelManifest = {
     id: string;
     title: string | Record<string, string> & {
@@ -119,6 +123,7 @@ declare module "@termo/extension/manifest" {
       default: string;
     };
     entry: string;
+    type?: "react" | "static";
     fileTypes: string[];
   };
   export type ExtensionHookEvent = "session.beforeStart";
@@ -684,6 +689,7 @@ declare module "@termo/extension/backend" {
           default: string;
         };
         entry: string;
+        type?: "react" | "static";
         location: "sidebar" | "thread-sidebar" | "settings" | "floating-panel";
       })[];
       panels?: ({
@@ -700,6 +706,7 @@ declare module "@termo/extension/backend" {
           default: string;
         };
         entry: string;
+        type?: "react" | "static";
         fileTypes: string[];
       })[];
       settings?: Record<string, {
@@ -1188,6 +1195,7 @@ declare module "@termo/extension/page" {
           default: string;
         };
         entry: string;
+        type?: "react" | "static";
         location: "sidebar" | "thread-sidebar" | "settings" | "floating-panel";
       })[];
       panels?: ({
@@ -1204,6 +1212,7 @@ declare module "@termo/extension/page" {
           default: string;
         };
         entry: string;
+        type?: "react" | "static";
         fileTypes: string[];
       })[];
       settings?: Record<string, {
@@ -1363,6 +1372,7 @@ declare module "@termo/extension/page" {
               default: string;
           });
           entry: string;
+          type?: "react" | "static" | undefined;
           location: "floating-panel" | "settings" | "sidebar" | "thread-sidebar";
       }[] | undefined;
       panels?: {
@@ -1379,6 +1389,7 @@ declare module "@termo/extension/page" {
               default: string;
           }) | undefined;
           entry: string;
+          type?: "react" | "static" | undefined;
           fileTypes: string[];
       }[] | undefined;
       settings?: Record<string, {
@@ -1499,39 +1510,144 @@ declare module "@termo/extension/page" {
 }
 
 declare module "@termo/extension/ui" {
-  export interface UiElement {
-    type: any;
-    props: any;
-    key: string | null;
-  }
-
-  type UiButtonProps = {
-    type?: "button" | "submit" | "reset";
-    disabled?: boolean;
-    title?: string;
-    className?: string;
-    onClick?: (event: unknown) => void;
-    children?: unknown;
-    [key: string]: unknown;
+  import type { ComponentPropsWithRef, JSX, ReactElement, ReactNode } from "react";
+  import type { PanelIconName } from "@termo/extension/panel";
+  type ButtonProps = ComponentPropsWithRef<"button"> & {
+      variant?: "primary" | "secondary" | "outline" | "ghost" | "destructive" | "destructive-soft" | "link";
+      size?: "default" | "sm" | "xs" | "lg" | "icon" | "icon-sm" | "icon-xs";
+      loading?: boolean;
   };
-
-  type UiInputProps = {
-    type?: string;
-    value?: string;
-    defaultValue?: string;
-    checked?: boolean;
-    defaultChecked?: boolean;
-    placeholder?: string;
-    disabled?: boolean;
-    readOnly?: boolean;
-    className?: string;
-    onChange?: (event: unknown) => void;
-    [key: string]: unknown;
+  export function Button({ variant, ...props }: ButtonProps): JSX.Element;
+  export function Input(props: ComponentPropsWithRef<"input">): JSX.Element;
+  type ToggleProps = {
+      "aria-label": string;
+      checked?: boolean;
+      defaultChecked?: boolean;
+      onCheckedChange?: (checked: boolean) => void;
+      disabled?: boolean;
+      name?: string;
+      className?: string;
   };
+  export function Checkbox(props: ToggleProps): JSX.Element;
+  export function Switch(props: ToggleProps): JSX.Element;
+  type SelectProps = {
+      "aria-label": string;
+      options: readonly {
+          value: string;
+          label: string;
+          disabled?: boolean;
+      }[];
+      value: string;
+      onValueChange: (value: string) => void;
+      disabled?: boolean;
+      className?: string;
+  };
+  export function Select({ options, value, onValueChange, disabled, className, ...props }: SelectProps): JSX.Element;
+  type SliderProps = {
+      "aria-label": string;
+      min?: number;
+      max?: number;
+      step?: number;
+      value: number;
+      onValueChange: (value: number) => void;
+      className?: string;
+  };
+  export function Slider({ "aria-label": label, onValueChange, ...props }: SliderProps): JSX.Element;
+  type SearchFieldProps = {
+      "aria-label": string;
+      placeholder?: string;
+      value: string;
+      onValueChange: (value: string) => void;
+  };
+  export function SearchField({ value, onValueChange, ...props }: SearchFieldProps): JSX.Element;
 
-  export function Button({ variant, type, ...props }: UiButtonProps & {
-      variant?: "primary" | "secondary";
-  }): UiElement;
-  export function Input(props: UiInputProps): UiElement;
-  export function Checkbox(props: Omit<UiInputProps, "type">): UiElement;
+  type BadgeProps = {
+      variant?: "secondary" | "error" | "info" | "outline" | "success" | "warning";
+      children: ReactNode;
+      className?: string;
+  };
+  export function Badge({ variant, ...props }: BadgeProps): JSX.Element;
+  type EmptyStateProps = {
+      icon?: ReactNode;
+      title: string;
+      description?: string;
+      children?: ReactNode;
+  };
+  export function EmptyState({ icon, title, description, children }: EmptyStateProps): JSX.Element;
+  export function Spinner({ label }: {
+      label?: string;
+  }): JSX.Element;
+  export function ToastProvider({ children }: {
+      children: ReactNode;
+  }): JSX.Element;
+  export function toast(title: string, type?: "info" | "success" | "warning" | "error"): void;
+
+  export type IconName = PanelIconName | "key" | "microphone";
+  export function Icon({ name, size }: {
+      name: IconName;
+      size?: number;
+  }): JSX.Element;
+
+
+  type ScrollAreaProps = {
+      children: ReactNode;
+      className?: string;
+      contentClassName?: string;
+      orientation?: "vertical" | "horizontal" | "both";
+  };
+  export function ScrollArea({ orientation, ...props }: ScrollAreaProps): JSX.Element;
+  export function SplitView({ sidebar, children }: {
+      sidebar: ReactNode;
+      children: ReactNode;
+  }): JSX.Element;
+  type SidebarProps = {
+      title: string;
+      actions?: ReactNode;
+      search?: ReactNode;
+      children: ReactNode;
+  };
+  export function Sidebar({ title, actions, search, children }: SidebarProps): JSX.Element;
+  export function List({ children, "aria-label": label, }: {
+      children: ReactNode;
+      "aria-label": string;
+  }): JSX.Element;
+  type ListItemProps = ComponentPropsWithRef<"button"> & {
+      selected?: boolean;
+  };
+  export function ListItem({ selected, className, ...props }: ListItemProps): JSX.Element;
+
+  type PopoverProps = {
+      trigger: ReactElement;
+      open?: boolean;
+      onOpenChange?: (open: boolean) => void;
+      align?: "start" | "center" | "end";
+      children: ReactNode;
+      "aria-label": string;
+  };
+  export function Popover({ trigger, open, onOpenChange, align, children, "aria-label": label, }: PopoverProps): JSX.Element;
+  type DialogProps = {
+      title: string;
+      description?: string;
+      open: boolean;
+      onOpenChange: (open: boolean) => void;
+      children?: ReactNode;
+      actions?: ReactNode;
+  };
+  export function Dialog({ title, description, open, onOpenChange, children, actions }: DialogProps): JSX.Element;
+  type DropdownMenuProps = {
+      trigger: ReactElement;
+      items: readonly {
+          id: string;
+          label: string;
+          onClick: () => void;
+          disabled?: boolean;
+          destructive?: boolean;
+      }[];
+  };
+  export function DropdownMenu({ trigger, items }: DropdownMenuProps): JSX.Element;
+  export function Tooltip({ label, children }: {
+      label: string;
+      children: ReactElement;
+  }): JSX.Element;
+
 }
