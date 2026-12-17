@@ -49,6 +49,7 @@ export type MeetingRecord = {
   degradedReason?: string;
   audioChunks: MeetingAudioChunkRef[];
   audioDeleted?: boolean;
+  audioSavedAt?: number;
   pendingRemoval?: string[];
   transcript: TranscriptSegment[];
   notes?: MeetingNotes;

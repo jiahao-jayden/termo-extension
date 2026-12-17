@@ -1,5 +1,5 @@
 {
-  "name": "@termo/builtin-meeting-notes",
+  "name": "@termo/meeting-notes",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -47,7 +47,9 @@
     "platforms": [
       "darwin"
     ],
-    "minHostVersion": "0.1.0",
+    "minHostVersion": "0.1.2",
+    "activation": "startup",
+    "dataFormat": "meetings-v1",
     "backend": "src/backend.ts",
     "pages": [
       {

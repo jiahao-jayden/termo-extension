@@ -17,6 +17,8 @@ declare module "@termo/extension/manifest" {
     keywords?: string[];
     platforms?: ("darwin" | "linux" | "win32")[];
     minHostVersion?: string;
+    dataFormat?: string;
+    activation?: "startup";
     pages?: ({
       id: string;
       title: string | Record<string, string> & {
@@ -702,6 +704,8 @@ declare module "@termo/extension/backend" {
       keywords?: string[];
       platforms?: ("darwin" | "linux" | "win32")[];
       minHostVersion?: string;
+      dataFormat?: string;
+      activation?: "startup";
       pages?: ({
         id: string;
         title: string | Record<string, string> & {
@@ -1249,6 +1253,8 @@ declare module "@termo/extension/page" {
       keywords?: string[];
       platforms?: ("darwin" | "linux" | "win32")[];
       minHostVersion?: string;
+      dataFormat?: string;
+      activation?: "startup";
       pages?: ({
         id: string;
         title: string | Record<string, string> & {
@@ -1434,6 +1440,8 @@ declare module "@termo/extension/page" {
       keywords?: string[] | undefined;
       platforms?: ("darwin" | "linux" | "win32")[] | undefined;
       minHostVersion?: string | undefined;
+      dataFormat?: string | undefined;
+      activation?: "startup" | undefined;
       pages?: {
           id: string;
           title: string | (Record<string, string> & {

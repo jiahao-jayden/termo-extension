@@ -1,3 +1,4 @@
+import type { ServerExtensionContext } from "@termo/extension/backend";
 import { parseNotesFromAgentOutput, exportMeetingMarkdown } from "../notes/format";
 import type { FloatingPanelViewState } from "../contract";
 import { createHash, randomUUID } from "node:crypto";
@@ -47,6 +48,7 @@ export type MeetingRuntimeAdapter = {
 };
 
 export type MeetingManagerDeps = {
+  tasks?: ServerExtensionContext["tasks"];
   storage: {
     get<T>(key: string): Promise<T | undefined>;
     set(key: string, value: unknown): Promise<void>;
@@ -130,6 +132,7 @@ export class MeetingManager {
   private disposed = false;
   private meetings: MeetingRecord[] = [];
   private activeId: string | undefined;
+  private endRecordingTask?: () => void;
   private starting = false;
   private activePid?: number;
   private stopping = false;
@@ -167,6 +170,7 @@ export class MeetingManager {
 
   async dispose() {
     this.disposed = true;
+    this.finishRecordingTask();
     this.clearCountdown();
     this.unsubRuntime?.();
     this.unsubRuntime = undefined;
@@ -248,9 +252,10 @@ export class MeetingManager {
       if (meeting.timing !== "realtime" || !meeting.transcriptionTarget) continue;
       if (!notesOnly.has(meeting) && !meeting.audioChunks.length) continue;
       meeting.status = notesOnly.has(meeting) ? "finalizing" : "transcribing";
-      void this.resumeTranscription(meeting).catch((error: Error) =>
-        this.deps.reportError?.(error),
-      );
+      const finish = this.deps.tasks?.begin("恢复转写");
+      void this.resumeTranscription(meeting)
+        .finally(finish)
+        .catch((error: Error) => this.deps.reportError?.(error));
     }
   }
 
@@ -296,7 +301,7 @@ export class MeetingManager {
         await this.removeOriginals(meeting).catch((error: Error) => this.deps.reportError?.(error));
       if (meeting.audioDeleted || meeting.audioChunks.length === 0) continue;
       if (meeting.status === "recording" || meeting.status === "paused") continue;
-      if (meeting.startedAt < cutoff) {
+      if ((meeting.audioSavedAt ?? meeting.startedAt) < cutoff) {
         await this.deleteAudioFiles(meeting);
         changed = true;
       }
@@ -348,6 +353,7 @@ export class MeetingManager {
         this.clearCountdown();
         this.activeId = undefined;
         this.activePid = undefined;
+        this.finishRecordingTask();
         const transcription = this.activeTranscription;
         this.activeTranscription = undefined;
         await transcription?.abort();
@@ -505,6 +511,7 @@ export class MeetingManager {
   async startRecording(options?: { app?: string; targetPid?: number; projectId?: string }) {
     if (this.activeId || this.starting || this.stopping) throw new Error("已有正在进行的会议录音");
     this.starting = true;
+    this.endRecordingTask = this.deps.tasks?.begin("录音中");
     try {
       const settings = await this.deps.settings();
       const id = randomUUID();
@@ -594,7 +601,13 @@ export class MeetingManager {
       }
     } finally {
       this.starting = false;
+      if (!this.activeId) this.finishRecordingTask();
     }
+  }
+
+  private finishRecordingTask() {
+    this.endRecordingTask?.();
+    this.endRecordingTask = undefined;
   }
 
   async pauseRecording() {
@@ -646,6 +659,7 @@ export class MeetingManager {
       await this.pendingAudio;
       this.activeId = undefined;
       this.activePid = undefined;
+      this.finishRecordingTask();
       this.lastLevels = { me: 0, remote: 0 };
     } finally {
       this.stopping = false;
@@ -689,7 +703,11 @@ export class MeetingManager {
     if (meetingId && meetingId !== this.activeId) {
       throw new Error("该会议已不在录音中");
     }
-    const meeting = this.find(this.activeId);
+    const finish = this.deps.tasks?.begin("保存录音与转写");
+    return this.finishMeeting(this.find(this.activeId)).finally(finish);
+  }
+
+  private async finishMeeting(meeting: MeetingRecord): Promise<MeetingRecord> {
     const transcription = this.activeTranscription;
     await this.sealRecording(meeting.id);
     this.activeTranscription = undefined;
