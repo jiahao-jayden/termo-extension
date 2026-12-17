@@ -1,5 +1,5 @@
 {
-  "name": "@termo/builtin-meeting-notes",
+  "name": "@termo/meeting-notes",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -25,11 +25,31 @@
   "termo": {
     "id": "meeting-notes",
     "api": 1,
-    "version": "1.0.0",
     "displayName": {
       "default": "Meeting Notes",
       "zh": "会议纪要"
     },
+    "description": {
+      "default": "Local dual-track meeting recording, transcription, and structured meeting notes",
+      "zh": "本机双轨录音、实时与手动语音转写、逐字稿和结构化会议纪要"
+    },
+    "icon": "assets/icon.svg",
+    "categories": [
+      "meeting",
+      "productivity"
+    ],
+    "keywords": [
+      "meeting",
+      "notes",
+      "transcription",
+      "audio"
+    ],
+    "platforms": [
+      "darwin"
+    ],
+    "minHostVersion": "0.1.2",
+    "activation": "startup",
+    "dataFormat": "meetings-v1",
     "backend": "src/backend.ts",
     "pages": [
       {

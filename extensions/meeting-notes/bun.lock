@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@termo/builtin-meeting-notes",
+      "name": "@termo/meeting-notes",
       "dependencies": {
         "@tanstack/react-query": "^5.104.4",
         "react": "19.2.3",

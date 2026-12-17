@@ -1,19 +1,16 @@
+import { realpath } from "node:fs/promises";
 import { findAsrPreset } from "./transcription/presets";
-import { transcriptionCredential } from "./transcription/credentials";
+import { credentialKey } from "./transcription/credentials";
 import { spawnMeetingRuntime } from "./session/runtime";
 import { mixRecording } from "./audio/playback";
 import { recordingFiles } from "./audio/files";
-import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import type { Activate, ServerExtensionContext } from "@termo/extension/backend";
 import { meetingNotesContract } from "./contract";
 import { MeetingManager, type MeetingSettings } from "./session/manager";
 import type { AsrProtocol, AsrProviderConfig, TranscriptionTiming } from "./transcription/types";
 
 export const activate: Activate = async (ctx: ServerExtensionContext) => {
-  const dataRoot = join(process.env.TERMO_DATA_DIR ?? join(homedir(), ".termo"), "meeting-notes");
-  await mkdir(dataRoot, { recursive: true, mode: 0o700 });
+  const dataRoot = await realpath(ctx.dataDir);
   const runtimeBin = process.env.TERMO_RUNTIME_BIN ?? "termo-runtime";
   const runtimeProc = spawnMeetingRuntime(runtimeBin);
 
@@ -71,13 +68,11 @@ export const activate: Activate = async (ctx: ServerExtensionContext) => {
   }
   async function credential(endpoint: string, value?: string) {
     if (value === undefined && configured.has(endpoint)) return configured.get(endpoint)!;
-    const stored = await transcriptionCredential(
-      runtimeBin,
-      dataRoot,
-      endpoint,
-      value === undefined ? "has" : { set: value },
-    );
-    const present = Boolean((value ?? stored).trim());
+    const key = credentialKey(endpoint);
+    if (value) await ctx.credentials.set(key, value);
+    if (value === "") await ctx.credentials.delete(key);
+    const present =
+      value === undefined ? (await ctx.credentials.list()).includes(key) : Boolean(value);
     configured.set(endpoint, present);
     return present;
   }
@@ -85,13 +80,14 @@ export const activate: Activate = async (ctx: ServerExtensionContext) => {
   async function readAsrConfig(): Promise<AsrProviderConfig> {
     const target = await provider();
     if (!target.origin) throw new Error("请在扩展设置中填写转写服务地址");
-    const apiKey = await transcriptionCredential(runtimeBin, dataRoot, target.baseUrl, "get");
+    const apiKey = await ctx.credentials.get(credentialKey(target.baseUrl));
     if (!apiKey) throw new Error("请先在会议纪要设置中配置语音转写 API Key");
     return { ...target, apiKey };
   }
 
   const files = recordingFiles(dataRoot);
   const manager = new MeetingManager({
+    tasks: ctx.tasks,
     reportError: () => ctx.log("meeting.error", { level: "error" }),
     storage: {
       get: (key) => ctx.storage.get(key),
@@ -149,8 +145,9 @@ export const activate: Activate = async (ctx: ServerExtensionContext) => {
       continueRecording: ({ meetingId }) => manager.continueRecording(meetingId),
       toggleExpanded: ({ expanded }) => manager.toggleExpanded(expanded),
       confirmTranscription: ({ meetingId, overrideConfig }) =>
-        manager.confirmTranscription(meetingId, overrideConfig),
-      regenerateNotes: ({ meetingId }) => manager.regenerateNotes(meetingId),
+        ctx.tasks.run(() => manager.confirmTranscription(meetingId, overrideConfig), "转写中"),
+      regenerateNotes: ({ meetingId }) =>
+        ctx.tasks.run(() => manager.regenerateNotes(meetingId), "生成纪要"),
       listMeetings: (input) => manager.listMeetings(input),
       getMeeting: ({ meetingId }) => manager.getMeeting(meetingId) ?? null,
       deleteMeeting: ({ meetingId }) => manager.deleteMeeting(meetingId),

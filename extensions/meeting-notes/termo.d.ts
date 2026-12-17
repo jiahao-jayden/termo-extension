@@ -5,10 +5,20 @@ declare module "@termo/extension/manifest" {
   export type ExtensionManifest = {
     id: string;
     api: 1;
-    version: string;
+    version?: string;
     displayName: string | Record<string, string> & {
       default: string;
     };
+    description?: string | Record<string, string> & {
+      default: string;
+    };
+    icon?: string;
+    categories?: ("productivity" | "meeting" | "developer" | "editor" | "automation" | "utility" | "other")[];
+    keywords?: string[];
+    platforms?: ("darwin" | "linux" | "win32")[];
+    minHostVersion?: string;
+    dataFormat?: string;
+    activation?: "startup";
     pages?: ({
       id: string;
       title: string | Record<string, string> & {
@@ -98,6 +108,7 @@ declare module "@termo/extension/manifest" {
     })[];
     network?: string[];
   };
+  export type ExtensionCategory = "productivity" | "meeting" | "developer" | "editor" | "automation" | "utility" | "other";
   export type ExtensionId = string;
   export type ExtensionPageManifest = {
     id: string;
@@ -117,6 +128,8 @@ declare module "@termo/extension/manifest" {
     entry?: string;
     location: "sidebar" | "thread-sidebar" | "settings";
   };
+  export type ExtensionPlatform = "darwin" | "linux" | "win32";
+  export type ExtensionSemver = string;
   export type ExtensionEditorManifest = {
     id: string;
     title?: string | Record<string, string> & {
@@ -679,10 +692,20 @@ declare module "@termo/extension/backend" {
     "extension.metadata": (params: Record<string, never>, options?: { signal?: AbortSignal }) => Promise<{
       id: string;
       api: 1;
-      version: string;
+      version?: string;
       displayName: string | Record<string, string> & {
         default: string;
       };
+      description?: string | Record<string, string> & {
+        default: string;
+      };
+      icon?: string;
+      categories?: ("productivity" | "meeting" | "developer" | "editor" | "automation" | "utility" | "other")[];
+      keywords?: string[];
+      platforms?: ("darwin" | "linux" | "win32")[];
+      minHostVersion?: string;
+      dataFormat?: string;
+      activation?: "startup";
       pages?: ({
         id: string;
         title: string | Record<string, string> & {
@@ -976,6 +999,26 @@ declare module "@termo/extension/backend" {
       createdAt: number;
       updatedAt: number;
     }>;
+    "credentials.get": (params: {
+      key: string;
+    }, options?: { signal?: AbortSignal }) => Promise<{
+      found: boolean;
+      value?: string;
+    }>;
+    "credentials.set": (params: {
+      key: string;
+      value: string;
+    }, options?: { signal?: AbortSignal }) => Promise<{
+      ok: true;
+    }>;
+    "credentials.delete": (params: {
+      key: string;
+    }, options?: { signal?: AbortSignal }) => Promise<{
+      deleted: boolean;
+    }>;
+    "credentials.list": (params: Record<string, never>, options?: { signal?: AbortSignal }) => Promise<{
+      keys: string[];
+    }>;
   };
   export type ExtensionFloatingPanelOptions = {
     width?: number;
@@ -1058,6 +1101,8 @@ declare module "@termo/extension/backend" {
       /** Record a structured event under this installation in Termo diagnostics. */
       log(event: string, fields?: ExtensionLogFields): void;
       installationId: string;
+      /** Stable per-installation data directory managed by the host. */
+      dataDir: string;
       operations: {
           handle(id: string, handler: (input: unknown, invocation: ExtensionInvocation) => unknown | Promise<unknown>): () => void;
           run<T = unknown>(fullOperationId: string, input?: unknown, options?: {
@@ -1119,6 +1164,17 @@ declare module "@termo/extension/backend" {
           get<T = unknown>(key: string): Promise<T | undefined>;
           set(key: string, value: unknown): Promise<void>;
           delete(key: string): Promise<void>;
+      };
+      credentials: {
+          get(key: string): Promise<string | undefined>;
+          set(key: string, value: string): Promise<void>;
+          delete(key: string): Promise<boolean>;
+          list(): Promise<string[]>;
+      };
+      /** Declare active background work so reload and upgrade defer until all tasks end. */
+      tasks: {
+          begin(label?: string): () => void;
+          run<T>(work: () => Promise<T> | T, label?: string): Promise<T>;
       };
       extension: {
           ping(): Promise<"pong">;
@@ -1185,10 +1241,20 @@ declare module "@termo/extension/page" {
     "extension.metadata": (params: Record<string, never>, options?: { signal?: AbortSignal }) => Promise<{
       id: string;
       api: 1;
-      version: string;
+      version?: string;
       displayName: string | Record<string, string> & {
         default: string;
       };
+      description?: string | Record<string, string> & {
+        default: string;
+      };
+      icon?: string;
+      categories?: ("productivity" | "meeting" | "developer" | "editor" | "automation" | "utility" | "other")[];
+      keywords?: string[];
+      platforms?: ("darwin" | "linux" | "win32")[];
+      minHostVersion?: string;
+      dataFormat?: string;
+      activation?: "startup";
       pages?: ({
         id: string;
         title: string | Record<string, string> & {
@@ -1362,10 +1428,20 @@ declare module "@termo/extension/page" {
   export function getMetadata(): Promise<{
       id: string;
       api: 1;
-      version: string;
+      version?: string | undefined;
       displayName: string | (Record<string, string> & {
           default: string;
       });
+      description?: string | (Record<string, string> & {
+          default: string;
+      }) | undefined;
+      icon?: string | undefined;
+      categories?: ("automation" | "developer" | "editor" | "meeting" | "other" | "productivity" | "utility")[] | undefined;
+      keywords?: string[] | undefined;
+      platforms?: ("darwin" | "linux" | "win32")[] | undefined;
+      minHostVersion?: string | undefined;
+      dataFormat?: string | undefined;
+      activation?: "startup" | undefined;
       pages?: {
           id: string;
           title: string | (Record<string, string> & {
