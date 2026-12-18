@@ -1,3 +1,4 @@
+import { authors } from "./verify-pr.mjs";
 import { createHash, createPrivateKey, sign as cryptoSign } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
@@ -70,7 +71,9 @@ function assertValidExtensionId(id) {
  * Prevents secret exfiltration (e.g. symlink to /proc/self/environ) in the privileged publish job.
  */
 function resolveSafeContainedPath(baseDir, relPath, expectKind) {
-  const cleanRel = String(relPath).replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
+  const cleanRel = String(relPath)
+    .replaceAll("\\", "/")
+    .replace(/^(?:\.\/)+/, "");
   if (!cleanRel || cleanRel.startsWith("/") || /^[A-Za-z]:/.test(cleanRel)) {
     throw new Error(`非法相对路径 · ${relPath}`);
   }
@@ -495,14 +498,6 @@ export async function publishRuntimeExtension({
   fetchImpl = fetch,
 }) {
   assertValidExtensionId(extensionId);
-  const registryBytes = readSafeRegularFile(repoRoot, "registry/extensions.json");
-  if (!registryBytes) throw new Error("缺少 registry/extensions.json");
-  const registry = JSON.parse(registryBytes.toString("utf8"));
-  const entry = own(registry.extensions, extensionId);
-  if (!entry || entry.status !== "active") {
-    throw new Error(`扩展 "${extensionId}" 未在 registry 中处于 active 状态`);
-  }
-
   const primaryRelPkg = `ext-pkg-${extensionId}/${extensionId}.termoext`;
   const altRelPkg = `${extensionId}/${extensionId}.termoext`;
   const pkgBytes =
@@ -526,6 +521,8 @@ export async function publishRuntimeExtension({
   if (!sourcePkgBytes) throw new Error(`缺少 extensions/${extensionId}/package.json`);
   const sourcePkg = JSON.parse(sourcePkgBytes.toString("utf8"));
   const sourceTermo = sourcePkg.termo;
+  const maintainers = authors(sourcePkg);
+  const publisher = maintainers[0];
   const pkgTermo = inspectPackageZip(pkgBytes);
 
   if (pkgTermo.id !== extensionId || sourceTermo?.id !== extensionId) {
@@ -561,7 +558,7 @@ export async function publishRuntimeExtension({
   const planRes = await fetchImpl(`${baseUrl}/api/v1/market/publish/plan`, {
     method: "POST",
     headers: { ...authHeaders, "Content-Type": "application/json" },
-    body: JSON.stringify({ extensionId, sourceCommit, contentSha256 }),
+    body: JSON.stringify({ extensionId, publisher, sourceCommit, contentSha256 }),
   });
   if (!planRes.ok) {
     throw new Error(`查询发布计划失败（HTTP ${planRes.status}）：${await planRes.text()}`);
@@ -572,6 +569,8 @@ export async function publishRuntimeExtension({
   }
 
   // Step 2: Sign canonical release payload with isolated Ed25519 private key.
+  if (plan.status !== "ready" || typeof plan.official !== "boolean")
+    throw new Error("无效的市场发布计划");
   const releaseVersion = plan.nextReleaseVersion;
   const signature = signReleasePayload(
     {
@@ -579,8 +578,8 @@ export async function publishRuntimeExtension({
       releaseVersion,
       sourceCommit,
       contentSha256,
-      publisher: entry.owner,
-      official: Boolean(entry.official),
+      publisher,
+      official: plan.official,
       platforms,
       minHostVersion,
     },
@@ -603,9 +602,9 @@ export async function publishRuntimeExtension({
     contentSha256,
     signature,
     keyId: signingKeyId,
-    publisher: entry.owner,
-    maintainers: entry.maintainers,
-    official: Boolean(entry.official),
+    publisher,
+    maintainers,
+    official: plan.official,
     displayName: sourceTermo.displayName,
     description: sourceTermo.description ?? "",
     categories: sourceTermo.categories ?? [],
@@ -636,7 +635,9 @@ export async function publishRuntimeExtension({
     body: form,
   });
   if (!pubRes.ok) {
-    throw new Error(`发布扩展 "${extensionId}" 失败（HTTP ${pubRes.status}）：${await pubRes.text()}`);
+    throw new Error(
+      `发布扩展 "${extensionId}" 失败（HTTP ${pubRes.status}）：${await pubRes.text()}`,
+    );
   }
   return await pubRes.json();
 }
@@ -651,64 +652,44 @@ export async function publishMetadataUpdate({
   fetchImpl = fetch,
 }) {
   assertValidExtensionId(extensionId);
-  const registryBytes = readSafeRegularFile(repoRoot, "registry/extensions.json");
-  if (!registryBytes) throw new Error("缺少 registry/extensions.json");
-  const registry = JSON.parse(registryBytes.toString("utf8"));
-  const entry = own(registry.extensions, extensionId);
-  if (!entry) throw new Error(`扩展 "${extensionId}" 未在 registry 中登记`);
-
   const form = new FormData();
-  let metadata;
+  const extDir = resolveSafeContainedPath(repoRoot, `extensions/${extensionId}`, "dir");
+  if (!extDir) throw new Error(`缺少扩展目录 extensions/${extensionId}`);
+  const sourcePkgBytes = readSafeRegularFile(extDir, "package.json");
+  if (!sourcePkgBytes) throw new Error(`缺少 extensions/${extensionId}/package.json`);
+  const sourcePkg = JSON.parse(sourcePkgBytes.toString("utf8"));
+  const sourceTermo = sourcePkg.termo;
+  const readmeBytes = readSafeRegularFile(extDir, "README.md");
+  const changelogBytes = readSafeRegularFile(extDir, "CHANGELOG.md");
+  const readme = readmeBytes ? readmeBytes.toString("utf8") : "";
+  const changelog = changelogBytes ? changelogBytes.toString("utf8") : "";
+  const { icon, screenshots } = collectAssets(extDir, sourceTermo);
+  const urls = buildRepoUrls(repository, extensionId);
 
-  if (entry.status === "delisted") {
-    // Delisted extensions have their directory removed from extensions/; sync delisted status to Cloud.
-    metadata = {
-      extensionId,
-      sourceCommit,
-      publisher: entry.owner,
-      maintainers: entry.maintainers,
-      official: Boolean(entry.official),
-      status: "delisted",
-    };
-  } else {
-    const extDir = resolveSafeContainedPath(repoRoot, `extensions/${extensionId}`, "dir");
-    if (!extDir) throw new Error(`缺少扩展目录 extensions/${extensionId}`);
-    const sourcePkgBytes = readSafeRegularFile(extDir, "package.json");
-    if (!sourcePkgBytes) throw new Error(`缺少 extensions/${extensionId}/package.json`);
-    const sourcePkg = JSON.parse(sourcePkgBytes.toString("utf8"));
-    const sourceTermo = sourcePkg.termo;
-    const readmeBytes = readSafeRegularFile(extDir, "README.md");
-    const changelogBytes = readSafeRegularFile(extDir, "CHANGELOG.md");
-    const readme = readmeBytes ? readmeBytes.toString("utf8") : "";
-    const changelog = changelogBytes ? changelogBytes.toString("utf8") : "";
-    const { icon, screenshots } = collectAssets(extDir, sourceTermo);
-    const urls = buildRepoUrls(repository, extensionId);
+  const maintainers = authors(sourcePkg);
+  const publisher = maintainers[0];
+  const metadata = {
+    extensionId,
+    sourceCommit,
+    publisher,
+    maintainers,
+    displayName: sourceTermo.displayName,
+    description: sourceTermo.description ?? "",
+    categories: sourceTermo.categories ?? [],
+    keywords: sourceTermo.keywords ?? [],
+    readme,
+    changelog,
+    sourceUrl: urls.sourceUrl,
+    issuesUrl: urls.issuesUrl,
+    clearIcon: !icon,
+    clearScreenshots: screenshots.length === 0,
+  };
 
-    metadata = {
-      extensionId,
-      sourceCommit,
-      publisher: entry.owner,
-      maintainers: entry.maintainers,
-      official: Boolean(entry.official),
-      status: entry.status,
-      displayName: sourceTermo.displayName,
-      description: sourceTermo.description ?? "",
-      categories: sourceTermo.categories ?? [],
-      keywords: sourceTermo.keywords ?? [],
-      readme,
-      changelog,
-      sourceUrl: urls.sourceUrl,
-      issuesUrl: urls.issuesUrl,
-      clearIcon: !icon,
-      clearScreenshots: screenshots.length === 0,
-    };
-
-    if (icon) {
-      form.set("icon", new File([icon.bytes], icon.filename, { type: icon.contentType }));
-    }
-    for (const shot of screenshots) {
-      form.append("screenshot", new File([shot.bytes], shot.filename, { type: shot.contentType }));
-    }
+  if (icon) {
+    form.set("icon", new File([icon.bytes], icon.filename, { type: icon.contentType }));
+  }
+  for (const shot of screenshots) {
+    form.append("screenshot", new File([shot.bytes], shot.filename, { type: shot.contentType }));
   }
 
   form.set("metadata", JSON.stringify(metadata));
@@ -720,7 +701,9 @@ export async function publishMetadataUpdate({
     body: form,
   });
   if (!res.ok) {
-    throw new Error(`更新扩展 "${extensionId}" 展示资料失败（HTTP ${res.status}）：${await res.text()}`);
+    throw new Error(
+      `更新扩展 "${extensionId}" 展示资料失败（HTTP ${res.status}）：${await res.text()}`,
+    );
   }
   return await res.json();
 }
@@ -732,10 +715,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const artifactsDir = process.env.ARTIFACTS_DIR ?? "downloaded-artifacts";
   const cloudUrl = process.env.MARKET_CLOUD_URL ?? "";
   const publishToken = process.env.MARKET_PUBLISH_TOKEN ?? "";
-  const signingKeyId = process.env.MARKET_SIGNING_KEY_ID ?? "v1";
+  const signingKeyId = process.env.MARKET_SIGNING_KEY_ID;
   const signingPrivateKey = process.env.MARKET_SIGNING_PRIVATE_KEY ?? "";
 
-  if (!sourceCommit || !cloudUrl || !publishToken || !signingPrivateKey) {
+  if (!sourceCommit || !cloudUrl || !publishToken || !signingKeyId || !signingPrivateKey) {
     console.error("Missing required publish environment variables.");
     process.exit(1);
   }

@@ -1,6 +1,7 @@
 {
   "name": "starter",
   "private": true,
+  "author": "YOUR-GITHUB-LOGIN",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",

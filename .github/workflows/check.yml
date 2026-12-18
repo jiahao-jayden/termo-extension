@@ -1,8 +1,6 @@
 name: Check extensions
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 concurrency:
   group: check-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -56,12 +54,15 @@ jobs:
           EOF
           )"
           echo "approved=$REVIEWERS" >> "$GITHUB_OUTPUT"
-      - name: Verify registry ownership and extension IDs
+      - name: Verify authors and extension IDs
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login || github.actor }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          REPO_OWNER: ${{ github.repository_owner }}
           APPROVING_REVIEWERS: ${{ steps.reviews.outputs.approved }}
-        run: node scripts/verify-pr.mjs "$BASE"
+        run: |
+          node scripts/verify-pr.mjs "$BASE"
+          node --test scripts/verify-pr.test.mjs
       - id: plan
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

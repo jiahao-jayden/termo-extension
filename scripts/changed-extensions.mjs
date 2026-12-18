@@ -7,11 +7,11 @@ const DISPLAY_ONLY = new Set(["displayName", "description", "categories", "keywo
 const METADATA_FILES = new Set(["README.md", "CHANGELOG.md"]);
 const ROOT_TOOLING_FILES = new Set(["package.json", "bun.lock", "tsconfig.json"]);
 
-const own = (record, key) => (record && Object.hasOwn(record, key) ? record[key] : undefined);
-
 function stableJson(value) {
   if (Array.isArray(value)) {
-    return "[" + value.map((item) => (item === undefined ? "null" : stableJson(item))).join(",") + "]";
+    return (
+      "[" + value.map((item) => (item === undefined ? "null" : stableJson(item))).join(",") + "]"
+    );
   }
   if (value && typeof value === "object") {
     return (
@@ -34,6 +34,7 @@ function stableJson(value) {
 function stripDisplay(pkg) {
   if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) return {};
   const copy = { ...pkg };
+  delete copy.contributors;
   if (copy.termo && typeof copy.termo === "object" && !Array.isArray(copy.termo)) {
     const termo = { ...copy.termo };
     for (const key of DISPLAY_ONLY) delete termo[key];
@@ -82,20 +83,7 @@ function readGitJson(ref, filePath, cwd) {
   }
 }
 
-function registryGovernanceChanged(baseEntry, headEntry) {
-  if (!baseEntry || !headEntry) return false;
-  return (
-    baseEntry.owner !== headEntry.owner ||
-    baseEntry.official !== headEntry.official ||
-    baseEntry.status !== headEntry.status ||
-    stableJson((baseEntry.maintainers ?? []).toSorted()) !==
-      stableJson((headEntry.maintainers ?? []).toSorted())
-  );
-}
-
 export function computeChangedPlan({ baseRef, cwd = process.cwd() } = {}) {
-  const registry = JSON.parse(readFileSync(cwd + "/registry/extensions.json", "utf8"));
-  const baseRegistry = readGitJson(baseRef, "registry/extensions.json", cwd);
   const changes =
     baseRef && !/^0+$/.test(baseRef)
       ? execFileSync("git", ["diff", "--name-only", "-z", "--no-renames", baseRef, "HEAD", "--"], {
@@ -113,7 +101,7 @@ export function computeChangedPlan({ baseRef, cwd = process.cwd() } = {}) {
       return (
         file.split("/").includes("..") ||
         file.startsWith("scripts/") ||
-        file.startsWith(".github/") ||
+        file.startsWith(".github/workflows/") ||
         file.startsWith("templates/") ||
         ROOT_TOOLING_FILES.has(file)
       );
@@ -125,52 +113,23 @@ export function computeChangedPlan({ baseRef, cwd = process.cwd() } = {}) {
     .toSorted();
 
   const matrix = [];
-  const seen = new Set();
   for (const id of onDisk) {
-    const baseEntry = own(baseRegistry?.extensions, id);
-    const headEntry = own(registry.extensions, id);
-    // Never schedule delisted extensions for runtime build/publish.
-    if (headEntry?.status === "delisted") continue;
-
-    const extChanges = changes.filter((file) => file.startsWith(`extensions/${id}/`));
-    const baseRunner = baseEntry?.runner ?? "ubuntu-latest";
-    const headRunner = headEntry?.runner ?? "ubuntu-latest";
-    const runnerChanged = Boolean(baseEntry && baseRunner !== headRunner);
-    const governanceChanged = registryGovernanceChanged(baseEntry, headEntry);
-
-    if (!sharedTooling && extChanges.length === 0 && !runnerChanged && !governanceChanged) continue;
+    const extChanges = changes.filter((file) => file.startsWith("extensions/" + id + "/"));
+    if (!sharedTooling && !extChanges.length) continue;
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error(`Invalid extension folder ${id}`);
     const pkgPath = `extensions/${id}/package.json`;
     const afterPkg = JSON.parse(readFileSync(cwd + "/" + pkgPath, "utf8"));
     if (afterPkg.termo?.id !== id) throw new Error(`Expected termo.id to match directory ${id}`);
     if (afterPkg.termo.api !== 1) throw new Error(`Expected API 1 in ${id}`);
 
-    const isNew = Boolean(baseRegistry && !baseEntry);
     const beforePkg = readGitJson(baseRef, pkgPath, cwd);
-    let scope;
-    if (isNew) {
-      scope = "new";
-    } else if (sharedTooling || runnerChanged) {
-      scope = "runtime";
-    } else if (extChanges.length === 0 && governanceChanged) {
-      scope = "metadata";
-    } else {
-      scope = classifyChanges(extChanges, beforePkg, afterPkg);
-    }
-    const runner = scope === "metadata" ? "ubuntu-latest" : headRunner;
+    let scope = "runtime";
+    if (!beforePkg) scope = "new";
+    else if (!sharedTooling) scope = classifyChanges(extChanges, beforePkg, afterPkg);
+    const platforms = afterPkg.termo.platforms;
+    const macOnly = Array.isArray(platforms) && platforms.length === 1 && platforms[0] === "darwin";
+    const runner = scope !== "metadata" && macOnly ? "macos-latest" : "ubuntu-latest";
     matrix.push({ id, scope, runner });
-    seen.add(id);
-  }
-
-  // Detect extensions transitioned to `delisted` (whose directory was removed from extensions/)
-  // so Cloud D1 updates their status to `delisted`.
-  for (const [id, headEntry] of Object.entries(registry.extensions ?? {})) {
-    if (seen.has(id)) continue;
-    const baseEntry = own(baseRegistry?.extensions, id);
-    if (baseEntry && baseEntry.status !== "delisted" && headEntry?.status === "delisted") {
-      matrix.push({ id, scope: "metadata", runner: "ubuntu-latest" });
-      seen.add(id);
-    }
   }
 
   return {
