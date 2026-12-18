@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, verify } from "node:crypto";
-import {
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -54,13 +47,18 @@ test("packages real meeting-notes into .termoext, verifies, signs, and publishes
             { status: 200 },
           );
         }
-        return new Response(JSON.stringify({ status: "ready", nextReleaseVersion: 1 }), {
-          status: 200,
-        });
+        return new Response(
+          JSON.stringify({ status: "ready", nextReleaseVersion: 1, official: true }),
+          {
+            status: 200,
+          },
+        );
       }
       if (url.endsWith("/publish")) {
         const meta = JSON.parse(init.body.get("metadata"));
         assert.equal(meta.extensionId, "meeting-notes");
+        assert.equal(meta.publisher, "jiahao-jayden");
+        assert.equal(meta.official, true);
         assert.equal(meta.releaseVersion, 1);
         assert.equal(meta.contentSha256, sha256Hex(pkgBytes));
         assert.ok(init.body.get("icon"), "icon.svg should be uploaded");
@@ -72,10 +70,9 @@ test("packages real meeting-notes into .termoext, verifies, signs, and publishes
         );
         assert.equal(ok, true, "Ed25519 signature must verify");
         published = true;
-        return new Response(
-          JSON.stringify({ idempotent: false, release: { releaseVersion: 1 } }),
-          { status: 201 },
-        );
+        return new Response(JSON.stringify({ idempotent: false, release: { releaseVersion: 1 } }), {
+          status: 201,
+        });
       }
       return new Response("not found", { status: 404 });
     };
@@ -113,7 +110,7 @@ test("packages real meeting-notes into .termoext, verifies, signs, and publishes
   }
 });
 
-test("rejects symlinks in publish job, extensionless ELF binaries, and handles delisting & registry-only diffs", async () => {
+test("rejects symlinks in publish job, extensionless ELF binaries, and updates display metadata without changing certification", async () => {
   const tmp = mkdtempSync(join(tmpdir(), "termo-ext-sec-"));
   try {
     // 1. Extensionless ELF binary inside ZIP rejected.
@@ -135,22 +132,13 @@ test("rejects symlinks in publish job, extensionless ELF binaries, and handles d
     // 2. Symlink in README.md rejected before reading or uploading!
     const fakeRepo = join(tmp, "repo");
     const extDir = join(fakeRepo, "extensions", "demo");
-    mkdirSync(join(fakeRepo, "registry"), { recursive: true });
     mkdirSync(extDir, { recursive: true });
-    writeFileSync(
-      join(fakeRepo, "registry", "extensions.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        teamReviewers: ["admin"],
-        extensions: {
-          demo: { id: "demo", owner: "alice", maintainers: ["alice"], official: false, status: "active" },
-        },
-      }),
-    );
     writeFileSync(
       join(extDir, "package.json"),
       JSON.stringify({
         name: "termo-ext-demo",
+        author: "alice",
+        contributors: ["bob"],
         termo: { id: "demo", api: 1, displayName: "Demo" },
       }),
     );
@@ -174,8 +162,6 @@ test("rejects symlinks in publish job, extensionless ELF binaries, and handles d
       /符号链接/,
     );
 
-    // 3. Real git repo: registry-only delisting schedules extension in metadataOnly (not runtimeMatrix)
-    //    and publishMetadataUpdate works even after extensions/<id>/ is removed.
     rmSync(join(extDir, "README.md"));
     writeFileSync(join(extDir, "README.md"), "# Demo\n");
     const git = (args) => execFileSync("git", args, { cwd: fakeRepo, encoding: "utf8" }).trim();
@@ -186,21 +172,8 @@ test("rejects symlinks in publish job, extensionless ELF binaries, and handles d
     git(["commit", "-m", "init"]);
     const baseSha = git(["rev-parse", "HEAD"]);
 
-    // Delist demo and remove extensions/demo
-    rmSync(extDir, { recursive: true, force: true });
-    writeFileSync(
-      join(fakeRepo, "registry", "extensions.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        teamReviewers: ["admin"],
-        extensions: {
-          demo: { id: "demo", owner: "alice", maintainers: ["alice"], official: false, status: "delisted" },
-        },
-      }),
-    );
-    git(["add", "-A"]);
-    git(["commit", "-m", "delist demo"]);
-
+    writeFileSync(join(extDir, "README.md"), "# Updated\n");
+    git(["commit", "-am", "docs"]);
     const plan = computeChangedPlan({ baseRef: baseSha, cwd: fakeRepo });
     assert.deepEqual(plan.runtimeMatrix, []);
     assert.deepEqual(plan.metadataOnly, ["demo"]);
@@ -215,12 +188,14 @@ test("rejects symlinks in publish job, extensionless ELF binaries, and handles d
       publishToken: "t".repeat(40),
       fetchImpl: async (_url, init) => {
         sentMeta = JSON.parse(init.body.get("metadata"));
-        return new Response(JSON.stringify({ extension: { id: "demo", status: "delisted" } }), {
+        return new Response(JSON.stringify({ extension: { id: "demo", status: "active" } }), {
           status: 200,
         });
       },
     });
-    assert.equal(sentMeta.status, "delisted");
+    assert.equal(sentMeta.status, undefined);
+    assert.equal(sentMeta.official, undefined);
+    assert.deepEqual(sentMeta.maintainers, ["alice", "bob"]);
     assert.equal(sentMeta.extensionId, "demo");
   } finally {
     rmSync(tmp, { recursive: true, force: true });

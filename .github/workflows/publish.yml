@@ -15,6 +15,7 @@ permissions:
   contents: read
 jobs:
   plan:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       runtime_matrix: ${{ steps.plan.outputs.runtime_matrix }}
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Verify registry consistency and symlink safety
+      - name: Verify extension manifests and symlink safety
         run: node scripts/verify-pr.mjs HEAD
       - id: plan
         env:
@@ -36,6 +37,27 @@ jobs:
           PLAN="$(node scripts/changed-extensions.mjs "$BASE")"
           echo "runtime_matrix=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).runtimeMatrix))' "$PLAN")" >> "$GITHUB_OUTPUT"
           echo "metadata_only=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).metadataOnly))' "$PLAN")" >> "$GITHUB_OUTPUT"
+
+  owners:
+    needs: plan
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Generate extension review assignments
+        run: |
+          node scripts/verify-pr.mjs HEAD --write
+          git add -- .github/CODEOWNERS
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'chore(extensions): 更新扩展审核人'
+          git push origin HEAD:main
 
   # Isolated untrusted build job: executes author code & dependencies with ZERO signing or Cloud secrets.
   build:
