@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, verify } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import test from "node:test";
 import { computeChangedPlan } from "./changed-extensions.mjs";
 import { packageExtensionDirectory, writeDeterministicZip } from "./package-extension.mjs";
@@ -17,25 +17,33 @@ import {
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 
-test("packages real meeting-notes into .termoext, verifies, signs, and publishes idempotently", async () => {
+test("packages the starter template into .termoext, verifies, signs, and publishes idempotently", async () => {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const privB64 = privateKey.export({ format: "der", type: "pkcs8" }).toString("base64url");
   const tmp = mkdtempSync(join(tmpdir(), "termo-ext-pub-"));
   try {
+    const extDir = join(tmp, "extensions", "starter");
+    cpSync(join(REPO_ROOT, "templates", "starter"), extDir, {
+      recursive: true,
+      filter: (path) => !["node_modules", "dist"].includes(basename(path)),
+    });
+    const manifest = join(extDir, "package.json");
+    const pkg = JSON.parse(readFileSync(manifest, "utf8"));
+    writeFileSync(manifest, JSON.stringify({ ...pkg, author: "jiahao-jayden" }));
     const artifactsDir = join(tmp, "artifacts");
-    const pkgOut = join(artifactsDir, "ext-pkg-meeting-notes", "meeting-notes.termoext");
-    const built = packageExtensionDirectory(join(REPO_ROOT, "extensions", "meeting-notes"), pkgOut);
+    const pkgOut = join(artifactsDir, "ext-pkg-starter", "starter.termoext");
+    const built = packageExtensionDirectory(extDir, pkgOut);
     assert.ok(built.size > 0);
 
     const sha = "a".repeat(40);
     writeFileSync(
-      join(artifactsDir, "ext-pkg-meeting-notes", "provenance.json"),
-      JSON.stringify({ extensionId: "meeting-notes", sourceCommit: sha }),
+      join(artifactsDir, "ext-pkg-starter", "provenance.json"),
+      JSON.stringify({ extensionId: "starter", sourceCommit: sha }),
     );
 
     const pkgBytes = readFileSync(pkgOut);
     const inspected = inspectPackageZip(pkgBytes);
-    assert.equal(inspected.id, "meeting-notes");
+    assert.equal(inspected.id, "starter");
     assert.equal(inspected.api, 1);
 
     let published = false;
@@ -56,7 +64,7 @@ test("packages real meeting-notes into .termoext, verifies, signs, and publishes
       }
       if (url.endsWith("/publish")) {
         const meta = JSON.parse(init.body.get("metadata"));
-        assert.equal(meta.extensionId, "meeting-notes");
+        assert.equal(meta.extensionId, "starter");
         assert.equal(meta.publisher, "jiahao-jayden");
         assert.equal(meta.official, true);
         assert.equal(meta.releaseVersion, 1);
@@ -78,9 +86,9 @@ test("packages real meeting-notes into .termoext, verifies, signs, and publishes
     };
 
     const first = await publishRuntimeExtension({
-      repoRoot: REPO_ROOT,
+      repoRoot: tmp,
       artifactsDir,
-      extensionId: "meeting-notes",
+      extensionId: "starter",
       sourceCommit: sha,
       repository: "jiahao-jayden/termo-extension",
       cloudUrl: "https://termo.we0.ai",
@@ -93,9 +101,9 @@ test("packages real meeting-notes into .termoext, verifies, signs, and publishes
 
     // Retry hits idempotent already-published without re-uploading.
     const retry = await publishRuntimeExtension({
-      repoRoot: REPO_ROOT,
+      repoRoot: tmp,
       artifactsDir,
-      extensionId: "meeting-notes",
+      extensionId: "starter",
       sourceCommit: sha,
       repository: "jiahao-jayden/termo-extension",
       cloudUrl: "https://termo.we0.ai",

@@ -2,16 +2,12 @@
 
 Termo 扩展源码集合。每个扩展独立管理依赖、测试和构建，使用 Termo 扩展 API 1。
 
-| 扩展 | 功能 | 平台 |
-| --- | --- | --- |
-| [会议纪要](extensions/meeting-notes) | 本机双轨录音、语音转写、逐字稿和会议纪要 | macOS |
-
 ## 本地开发
 
-安装 Node.js 24 和 Bun 1.4 后，进入需要修改的扩展目录。
+安装 Node.js 24 和 Bun 1.4 后，可以先在示例模板中验证开发环境。
 
 ```sh
-cd extensions/meeting-notes
+cd templates/starter
 bun install --frozen-lockfile
 bun run typecheck
 bun run test
