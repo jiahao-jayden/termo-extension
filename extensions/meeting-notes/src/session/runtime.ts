@@ -1,3 +1,5 @@
+import { Detector } from "../detection/detector";
+import { watchRequest } from "../detection/platforms";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { MeetingRuntimeAdapter } from "./manager";
@@ -19,6 +21,8 @@ export function spawnMeetingRuntime(runtimeBin: string): {
   const listeners = new Set<(event: MeetingRuntimeEvent) => void>();
   let child: ChildProcess | undefined;
   let pending: Pending | undefined;
+  let watch: ReturnType<typeof watchRequest> | undefined;
+  let detector = new Detector();
 
   function receive(event: MeetingRuntimeEvent) {
     if (pending && event.event === pending.event && event.sessionId === pending.sessionId) {
@@ -39,6 +43,7 @@ export function spawnMeetingRuntime(runtimeBin: string): {
     if (child) return child;
     const proc = spawn(runtimeBin, ["meetingd"], { stdio: ["pipe", "pipe", "ignore"] });
     child = proc;
+    detector = new Detector();
     function failed() {
       if (child !== proc) return;
       child = undefined;
@@ -51,9 +56,15 @@ export function spawnMeetingRuntime(runtimeBin: string): {
     void (async () => {
       for await (const line of rl) {
         if (proc !== child) break;
-        receive(decodeEvent(line));
+        const event = decodeEvent(line);
+        if (event.event === "activity") {
+          for (const change of detector.update(event)) receive(change);
+        } else {
+          receive(event);
+        }
       }
     })().then(failed, failed);
+    if (watch) proc.stdin.write(JSON.stringify(watch) + "\n");
     return proc;
   }
 
@@ -89,7 +100,10 @@ export function spawnMeetingRuntime(runtimeBin: string): {
   return {
     adapter: {
       async watch(apps) {
-        send({ cmd: "watch", apps });
+        watch = watchRequest(apps);
+        detector = new Detector();
+        if (child) send(watch);
+        else ensureProcess();
       },
       startRecording: (input) => command({ cmd: "startRecording", ...input }),
       async pause(sessionId) {

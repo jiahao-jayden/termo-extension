@@ -1,3 +1,4 @@
+import type { Candidate } from "../detection/platforms";
 import type { AudioTrack, TranscriptSegment, TranscriptionTiming } from "../transcription/types";
 
 export type MeetingStatus =
@@ -58,10 +59,13 @@ export type MeetingRecord = {
 };
 
 export type MeetingRuntimeEvent =
+  | RecordingEvent
+  | ({ event: "meeting_detected" | "meeting_updated" } & Candidate)
+  | { event: "meeting_ended"; app: string; pid: number };
+
+export type RecordingEvent =
   | { event: "recording_started"; sessionId: string }
   | { event: "error"; message: string }
-  | { event: "meeting_detected"; app: string; pid: number; title?: string }
-  | { event: "meeting_ended"; app: string; pid: number }
   | {
       event: "audio_chunk";
       sessionId: string;

@@ -392,23 +392,57 @@ describe("MeetingManager E2E workflows", () => {
     },
   );
 
+  it("prompts without recording, targets the output helper and tracks exit by application PID", async () => {
+    const h = createHarness({ settings: { transcriptionTiming: "manual" } });
+    await h.manager.start();
+    const detected: MeetingRuntimeEvent = {
+      event: "meeting_detected",
+      app: "Google Meet · Chrome",
+      pid: 51,
+      inputPids: [52],
+      outputPids: [53],
+      browser: true,
+      confidence: "high",
+    };
+    await h.emit(detected);
+    expect(h.runtime.startRecording).not.toHaveBeenCalled();
+    await h.emit({ ...detected, event: "meeting_updated", outputPids: [54] });
+    expect(h.trayBanners).toHaveLength(1);
+    await h.manager.startRecording();
+    expect(h.runtime.startRecording).toHaveBeenCalledWith(
+      expect.objectContaining({ targetPid: 54 }),
+    );
+    await h.emit({ event: "meeting_ended", app: detected.app, pid: 51 });
+    expect(h.manager.getActiveStatus()?.silenceCountdownSec).toBe(10);
+    await h.manager.dispose();
+  });
+
   it("suppresses repeat prompts after dismissDetected until meeting_ended", async () => {
     const h = createHarness();
     await h.manager.start();
 
-    await h.emit({ event: "meeting_detected", app: "Zoom", pid: 101 });
+    const detected: MeetingRuntimeEvent = {
+      event: "meeting_detected",
+      app: "Zoom",
+      pid: 101,
+      inputPids: [101],
+      outputPids: [],
+      confidence: "medium",
+      browser: false,
+    };
+    await h.emit(detected);
     expect(h.panelEvents.filter((e) => e.kind === "open")).toHaveLength(1);
 
     await h.manager.dismissDetected();
     expect(h.panelEvents.at(-1)?.kind).toBe("close");
 
     // Same meeting detected again -> ignored
-    await h.emit({ event: "meeting_detected", app: "Zoom", pid: 101 });
+    await h.emit(detected);
     expect(h.panelEvents.filter((e) => e.kind === "open")).toHaveLength(1);
 
     // Meeting ends, then new detection -> prompts again
     await h.emit({ event: "meeting_ended", app: "Zoom", pid: 101 });
-    await h.emit({ event: "meeting_detected", app: "Zoom", pid: 101 });
+    await h.emit(detected);
     expect(h.panelEvents.filter((e) => e.kind === "open")).toHaveLength(2);
   });
 

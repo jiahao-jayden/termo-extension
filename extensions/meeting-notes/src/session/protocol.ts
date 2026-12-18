@@ -1,4 +1,5 @@
-import type { MeetingRuntimeEvent } from "./types";
+import { activity, type Activity } from "../detection/signals";
+import type { RecordingEvent } from "./types";
 
 function positiveInteger(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
@@ -6,13 +7,8 @@ function positiveInteger(value: unknown) {
 
 function isEvent(msg: Record<string, unknown>): boolean {
   switch (msg.event) {
-    case "meeting_detected":
-    case "meeting_ended":
-      return (
-        typeof msg.app === "string" &&
-        positiveInteger(msg.pid) &&
-        (msg.title == null || typeof msg.title === "string")
-      );
+    case "activity":
+      return activity.Check(msg);
     case "error":
       return typeof msg.message === "string";
   }
@@ -41,7 +37,7 @@ function isEvent(msg: Record<string, unknown>): boolean {
   }
 }
 
-export function decodeEvent(line: string): MeetingRuntimeEvent {
+export function decodeEvent(line: string): RecordingEvent | Activity {
   const event = JSON.parse(line);
   if (!event || typeof event !== "object" || !isEvent(event))
     throw new Error("录音进程返回了无效事件");

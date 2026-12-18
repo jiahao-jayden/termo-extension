@@ -1,3 +1,4 @@
+import type { Candidate } from "../detection/platforms";
 import type { ServerExtensionContext } from "@termo/extension/backend";
 import { parseNotesFromAgentOutput, exportMeetingMarkdown } from "../notes/format";
 import type { FloatingPanelViewState } from "../contract";
@@ -138,7 +139,7 @@ export class MeetingManager {
   private stopping = false;
   private pendingAudio: Promise<void> = Promise.resolve();
   private activeTranscription: TranscriptionSession | undefined;
-  private detectedMeeting: { app: string; pid: number; title?: string } | undefined;
+  private detectedMeeting?: Candidate;
   private dismissedKey: string | undefined;
   private expanded = false;
   private lastLevels: { me: number; remote: number } = { me: 0, remote: 0 };
@@ -366,12 +367,22 @@ export class MeetingManager {
         await this.syncFloatingPanel(meeting);
         return;
       }
+      case "meeting_updated": {
+        if (this.detectedMeeting?.pid === event.pid && this.detectedMeeting.app === event.app)
+          this.detectedMeeting = event;
+        return;
+      }
       case "meeting_detected": {
         const key = `${event.app}:${event.pid}`;
-        if (this.activePid === event.pid && this.countdown?.reason === "ended")
+        if (
+          this.activeId &&
+          this.activePid === event.pid &&
+          this.find(this.activeId).app === event.app &&
+          this.countdown?.reason === "ended"
+        )
           this.clearCountdown();
         if (this.activeId || this.dismissedKey === key) return;
-        this.detectedMeeting = { app: event.app, pid: event.pid, title: event.title };
+        this.detectedMeeting = event;
         const settings = await this.deps.settings();
         const state: FloatingPanelViewState = { mode: "detected", app: event.app };
         await this.deps.ui.openFloatingPanel("floating", {
@@ -384,6 +395,7 @@ export class MeetingManager {
         await this.deps.ui.setTrayBanner({
           id: `meeting-detected-${event.pid}`,
           title: `检测到正在进行的会议（${event.app}）`,
+          ...(event.browser && { detail: "录音可能包含同一浏览器中其他标签页的声音。" }),
           actions: [
             { id: "start-recording", label: "开始录音", kind: "primary" },
             { id: "dismiss", label: "忽略", kind: "secondary" },
@@ -393,7 +405,12 @@ export class MeetingManager {
       }
       case "meeting_ended": {
         const key = `${event.app}:${event.pid}`;
-        if (this.activeId && this.activePid === event.pid && !this.stopping) {
+        if (
+          this.activeId &&
+          this.activePid === event.pid &&
+          this.find(this.activeId).app === event.app &&
+          !this.stopping
+        ) {
           await this.beginCountdown(this.find(this.activeId), "ended");
           return;
         }
@@ -516,7 +533,12 @@ export class MeetingManager {
       const settings = await this.deps.settings();
       const id = randomUUID();
       const app = options?.app ?? this.detectedMeeting?.app;
-      const targetPid = options?.targetPid ?? this.detectedMeeting?.pid;
+      const detected = this.detectedMeeting;
+      const ownerPid = options?.targetPid ?? detected?.pid;
+      // A helper can own the playback stream while the main process owns the window.
+      const targetPid =
+        options?.targetPid ??
+        (detected?.outputPids.length === 1 ? detected.outputPids[0] : ownerPid);
 
       const meeting: MeetingRecord = {
         id,
@@ -571,7 +593,7 @@ export class MeetingManager {
       this.activeId = id;
       this.pausedAt = undefined;
       this.pausedMs = 0;
-      this.activePid = targetPid;
+      this.activePid = ownerPid;
       meeting.startedAt = this.now();
       try {
         await this.persist();

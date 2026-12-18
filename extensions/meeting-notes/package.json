@@ -48,7 +48,7 @@
     "platforms": [
       "darwin"
     ],
-    "minHostVersion": "0.1.2",
+    "minHostVersion": "0.1.3",
     "activation": "startup",
     "dataFormat": "meetings-v1",
     "backend": "src/backend.ts",
@@ -197,10 +197,10 @@
       },
       "watchedApps": {
         "type": "string",
-        "default": "zoom.us,TencentMeeting,Lark,Feishu,Microsoft Teams,Slack,Discord",
+        "default": "Zoom,腾讯会议,VooV Meeting,Webex,FaceTime,GoTo Meeting,华为云会议,Microsoft Teams,飞书,Lark,钉钉,企业微信,Slack,Discord,微信,QQ,Telegram,WhatsApp,Chrome,Edge,Safari,Firefox,Arc,Brave,Vivaldi,Chromium",
         "description": {
-          "default": "Comma-separated meeting applications to detect",
-          "zh": "监控识别的会议应用列表（逗号分隔）"
+          "default": "Meeting apps and browsers to detect, separated by commas",
+          "zh": "自动检测的会议应用和浏览器（逗号分隔，留空关闭）"
         }
       },
       "contentProtection": {
